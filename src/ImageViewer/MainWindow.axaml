@@ -100,9 +100,15 @@
 
     <Window.KeyBindings>
         <KeyBinding Gesture="Ctrl+O" Command="{Binding OpenFileCommand}" />
+        <KeyBinding Gesture="Cmd+O" Command="{Binding OpenFileCommand}" />
         <KeyBinding Gesture="Ctrl+Shift+O" Command="{Binding OpenFolderCommand}" />
+        <KeyBinding Gesture="Cmd+Shift+O" Command="{Binding OpenFolderCommand}" />
         <KeyBinding Gesture="Ctrl+D0" Command="{Binding ResetZoomCommand}" />
+        <KeyBinding Gesture="Cmd+D0" Command="{Binding ResetZoomCommand}" />
+        <KeyBinding Gesture="Ctrl+NumPad0" Command="{Binding ResetZoomCommand}" />
+        <KeyBinding Gesture="Cmd+NumPad0" Command="{Binding ResetZoomCommand}" />
         <KeyBinding Gesture="Ctrl+Q" Command="{Binding ExitCommand}" />
+        <KeyBinding Gesture="Cmd+Q" Command="{Binding ExitCommand}" />
     </Window.KeyBindings>
 
     <Grid x:Name="RootGrid" DragDrop.AllowDrop="True">
@@ -139,7 +145,7 @@
                     <MenuItem Header="이미지 정보" InputGesture="Tab" ToggleType="CheckBox"
                               Command="{Binding ToggleInfoPanelCommand}"
                               IsChecked="{Binding IsInfoPanelVisible, Mode=OneWay}" />
-                    <MenuItem Header="파일 삭제 (휴지통으로)" InputGesture="Delete"
+                    <MenuItem x:Name="ContextDeleteFile" Header="파일 삭제 (휴지통으로)" InputGesture="Delete"
                               Command="{Binding DeleteCurrentFileCommand}" />
                     <Separator />
                     <MenuItem Header="코믹 뷰어 (2페이지 보기)" InputGesture="C" ToggleType="CheckBox"
@@ -164,11 +170,11 @@
                     <MenuItem Header="상단 · 하단 바 고정" InputGesture="Oem3" ToggleType="CheckBox"
                               Command="{Binding ToggleMenusCommand}"
                               IsChecked="{Binding BothBarsPinned, Mode=OneWay}" />
-                    <MenuItem Header="전체 화면" InputGesture="Alt+Enter" ToggleType="CheckBox"
+                    <MenuItem x:Name="ContextFullScreen" Header="전체 화면" InputGesture="Alt+Enter" ToggleType="CheckBox"
                               Command="{Binding ToggleFullScreenCommand}"
                               IsChecked="{Binding IsFullScreen, Mode=OneWay}" />
                     <Separator />
-                    <MenuItem Header="종료" InputGesture="Escape" Command="{Binding ExitCommand}" />
+                    <MenuItem x:Name="ContextExit" Header="종료" InputGesture="Escape" Command="{Binding ExitCommand}" />
                 </ContextMenu>
             </Panel.ContextMenu>
 
@@ -308,10 +314,10 @@
                     <StackPanel x:Name="MacCaptionPanel" Grid.Column="0" Classes="MacTrafficPanel"
                                 Orientation="Horizontal" Spacing="8" Margin="12,0,2,0"
                                 VerticalAlignment="Center" IsVisible="False">
-                        <Button Classes="MacTrafficButton MacCloseButton" ToolTip.Tip="닫기 (Esc)" Click="OnCloseClick">
+                        <Button Classes="MacTrafficButton MacCloseButton" ToolTip.Tip="닫기 (⌘W / Esc)" Click="OnCloseClick">
                             <PathIcon Data="{StaticResource IconClose}" />
                         </Button>
-                        <Button Classes="MacTrafficButton MacMinimizeButton" ToolTip.Tip="최소화" Click="OnMinimizeClick">
+                        <Button Classes="MacTrafficButton MacMinimizeButton" ToolTip.Tip="최소화 (⌘M)" Click="OnMinimizeClick">
                             <PathIcon Data="{StaticResource IconMinimize}" />
                         </Button>
                         <Button x:Name="MacMaximizeButton" Classes="MacTrafficButton MacMaximizeButton" ToolTip.Tip="최대화" Click="OnMaximizeClick">
@@ -345,7 +351,7 @@
                             </ItemsPanelTemplate>
                         </Menu.ItemsPanel>
 
-                        <MenuItem Grid.Column="0">
+                        <MenuItem x:Name="TopMenuFile" Grid.Column="0">
                             <MenuItem.Header>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <PathIcon Data="{StaticResource IconFolderOpen}" Width="15" Height="15"
@@ -353,22 +359,22 @@
                                     <AccessText Text="파일(_F)" VerticalAlignment="Center" />
                                 </StackPanel>
                             </MenuItem.Header>
-                            <MenuItem Header="폴더 열기(_D)..." InputGesture="Ctrl+Shift+O" Command="{Binding OpenFolderCommand}">
+                            <MenuItem x:Name="MenuOpenFolder" Header="폴더 열기(_D)..." InputGesture="Ctrl+Shift+O" Command="{Binding OpenFolderCommand}">
                                 <MenuItem.Icon>
                                     <Panel Width="16" Height="16" />
                                 </MenuItem.Icon>
                             </MenuItem>
-                            <MenuItem Header="파일 / ZIP 열기(_O)..." InputGesture="Ctrl+O" Command="{Binding OpenFileCommand}" />
+                            <MenuItem x:Name="MenuOpenFile" Header="파일 / ZIP 열기(_O)..." InputGesture="Ctrl+O" Command="{Binding OpenFileCommand}" />
                             <Separator />
                             <MenuItem Header="이전 폴더 / ZIP" InputGesture="OemOpenBrackets" Command="{Binding PreviousSourceCommand}" />
                             <MenuItem Header="다음 폴더 / ZIP" InputGesture="OemCloseBrackets" Command="{Binding NextSourceCommand}" />
                             <Separator />
                             <MenuItem Header="이미지 목록(_L)" InputGesture="Enter" Command="{Binding ShowImageListCommand}" />
                             <Separator />
-                            <MenuItem Header="종료(_X)" InputGesture="Escape" Command="{Binding ExitCommand}" />
+                            <MenuItem x:Name="MenuExit" Header="종료(_X)" InputGesture="Escape" Command="{Binding ExitCommand}" />
                         </MenuItem>
 
-                        <MenuItem Grid.Column="2">
+                        <MenuItem x:Name="TopMenuView" Grid.Column="2">
                             <MenuItem.Header>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <PathIcon Data="{StaticResource IconView}" Width="15" Height="15"
@@ -391,7 +397,7 @@
                             <Separator />
                             <MenuItem Header="확대(_I)" InputGesture="OemPlus" Command="{Binding ZoomInCommand}" />
                             <MenuItem Header="축소(_U)" InputGesture="OemMinus" Command="{Binding ZoomOutCommand}" />
-                            <MenuItem Header="배율 초기화(_R)" InputGesture="Ctrl+D0" Command="{Binding ResetZoomCommand}" />
+                            <MenuItem x:Name="MenuResetZoom" Header="배율 초기화(_R)" InputGesture="Ctrl+D0" Command="{Binding ResetZoomCommand}" />
                             <Separator />
                             <MenuItem Header="시계 방향 회전" InputGesture="R" Command="{Binding RotateClockwiseCommand}" />
                             <MenuItem Header="반시계 방향 회전" InputGesture="L" Command="{Binding RotateCounterClockwiseCommand}" />
@@ -435,12 +441,12 @@
                                       Command="{Binding ClearComicBlankPagesCommand}"
                                       IsEnabled="{Binding HasManualComicBlanks}" />
                             <Separator />
-                            <MenuItem Header="전체 화면(_U)" InputGesture="Alt+Enter" ToggleType="CheckBox"
+                            <MenuItem x:Name="MenuFullScreen" Header="전체 화면(_U)" InputGesture="Alt+Enter" ToggleType="CheckBox"
                                       Command="{Binding ToggleFullScreenCommand}"
                                       IsChecked="{Binding IsFullScreen, Mode=OneWay}" />
                         </MenuItem>
 
-                        <MenuItem Grid.Column="3">
+                        <MenuItem x:Name="TopMenuFilter" Grid.Column="3">
                             <MenuItem.Header>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <PathIcon Data="{StaticResource IconFilter}" Width="15" Height="15"
@@ -459,7 +465,7 @@
                                       IsChecked="{Binding Filter, Mode=OneWay, Converter={StaticResource EnumEquals}, ConverterParameter=SmoothSharpen}" />
                         </MenuItem>
 
-                        <MenuItem Grid.Column="4">
+                        <MenuItem x:Name="TopMenuSlideshow" Grid.Column="4">
                             <MenuItem.Header>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <PathIcon Data="{StaticResource IconSlideshow}" Width="15" Height="15"
@@ -494,7 +500,7 @@
                             <MenuItem Header="끝나면 처음부터 반복(_L)" ToggleType="CheckBox" IsChecked="{Binding SlideShowRepeat}" />
                         </MenuItem>
 
-                        <MenuItem Grid.Column="5">
+                        <MenuItem x:Name="TopMenuSettings" Grid.Column="5">
                             <MenuItem.Header>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <PathIcon Data="{StaticResource IconSettings}" Width="15" Height="15"
@@ -502,7 +508,7 @@
                                     <AccessText Text="설정(_O)" VerticalAlignment="Center" />
                                 </StackPanel>
                             </MenuItem.Header>
-                            <MenuItem Header="설정(_S)..." Command="{Binding ShowSettingsCommand}">
+                            <MenuItem x:Name="MenuSettings" Header="설정(_S)..." Command="{Binding ShowSettingsCommand}">
                                 <MenuItem.Icon>
                                     <Panel Width="16" Height="16" />
                                 </MenuItem.Icon>
@@ -539,7 +545,7 @@
                         <Button Classes="IconButton" ToolTip.Tip="축소 (-)" Command="{Binding ZoomOutCommand}">
                             <PathIcon Data="{StaticResource IconZoomOut}" />
                         </Button>
-                        <Button Classes="IconButton" ToolTip.Tip="배율 초기화 (Ctrl+0)" Command="{Binding ResetZoomCommand}">
+                        <Button x:Name="ResetZoomButton" Classes="IconButton" ToolTip.Tip="배율 초기화 (Ctrl+0)" Command="{Binding ResetZoomCommand}">
                             <PathIcon Data="{StaticResource IconResetZoom}" />
                         </Button>
                         <Button Classes="IconButton" ToolTip.Tip="확대 (+)" Command="{Binding ZoomInCommand}">

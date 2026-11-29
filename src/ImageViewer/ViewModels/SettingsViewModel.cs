@@ -34,11 +34,17 @@ public sealed partial class SettingsViewModel : ObservableObject
         _isShellRegistered = shell.IsRegistered();
     }
 
-    public IReadOnlyList<OptionItem<MouseWheelAction>> MouseWheelOptions { get; } =
-    [
-        new(MouseWheelAction.Navigate, "위: 이전 / 아래: 다음 이미지 (Ctrl+휠: 확대/축소)"),
-        new(MouseWheelAction.Zoom, "확대 / 축소 (Ctrl+휠: 이전/다음 이미지)"),
-    ];
+    public IReadOnlyList<OptionItem<MouseWheelAction>> MouseWheelOptions { get; } = BuildMouseWheelOptions(OperatingSystem.IsMacOS());
+
+    internal static IReadOnlyList<OptionItem<MouseWheelAction>> BuildMouseWheelOptions(bool isMacOs)
+    {
+        var modifier = isMacOs ? "⌘" : "Ctrl";
+        return
+        [
+            new(MouseWheelAction.Navigate, $"위: 이전 / 아래: 다음 이미지 ({modifier}+휠: 확대/축소)"),
+            new(MouseWheelAction.Zoom, $"확대 / 축소 ({modifier}+휠: 이전/다음 이미지)"),
+        ];
+    }
 
     public IReadOnlyList<OptionItem<ViewerBackground>> BackgroundOptions { get; } =
     [

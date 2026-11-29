@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using ImageViewer.Helpers;
 using ImageViewer.Services;
 using ImageViewer.ViewModels;
 
@@ -36,7 +37,7 @@ public partial class AboutWindow : Window
 
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
+        if (KeyboardHelper.IsCloseDialogKey(e.Key, e.KeyModifiers))
         {
             Close();
             e.Handled = true;

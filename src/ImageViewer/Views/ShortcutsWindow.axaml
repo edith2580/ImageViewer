@@ -29,6 +29,7 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="4" />
             <Setter Property="Padding" Value="7,2" />
+            <Setter Property="Margin" Value="0,0,10,0" />
             <Setter Property="HorizontalAlignment" Value="Left" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
@@ -45,15 +46,20 @@
     </Window.Styles>
 
     <DockPanel Margin="16">
-        <Button DockPanel.Dock="Bottom"
-                Content="닫기"
-                Width="88"
-                Height="28"
-                Margin="0,12,0,0"
-                HorizontalAlignment="Right"
-                IsDefault="True"
-                IsCancel="True"
-                Click="OnClose" />
+        <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto" Margin="0,12,0,0">
+            <TextBlock Grid.Column="0"
+                       Text="{Binding PlatformNotice}"
+                       FontSize="11"
+                       Foreground="#FF777777"
+                       VerticalAlignment="Center" />
+            <Button Grid.Column="1"
+                    Content="닫기"
+                    Width="88"
+                    Height="28"
+                    IsDefault="True"
+                    IsCancel="True"
+                    Click="OnClose" />
+        </Grid>
 
         <ScrollViewer MaxHeight="540" VerticalScrollBarVisibility="Auto">
             <ItemsControl ItemsSource="{Binding Groups}">
@@ -71,7 +77,7 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="views:ShortcutItem">
                                             <Border BorderBrush="#FFECEEF2" BorderThickness="0,0,0,1" Padding="0,4">
-                                                <Grid ColumnDefinitions="160,*">
+                                                <Grid ColumnDefinitions="185,*">
                                                     <Border Grid.Column="0" Classes="KeyBadge">
                                                         <TextBlock Text="{Binding Key}" Classes="KeyText" />
                                                     </Border>

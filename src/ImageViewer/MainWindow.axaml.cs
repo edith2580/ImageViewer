@@ -37,6 +37,15 @@ public partial class MainWindow : Window
 
     // 전체 화면 전환 전 상태
     private WindowState _restoreState;
+    private PixelPoint _macRestorePosition;
+    private double _macRestoreWidth;
+    private double _macRestoreHeight;
+    private MacFullScreenHelper.NsRect? _macRestoreFrame;
+    private bool _macInFullScreen;
+
+    // 휠 / 트랙패드 / Mos 부드러운 스크롤 자동 정규화 필터
+    private readonly WheelStepFilter _navWheelFilter = WheelStepFilter.CreateForNavigation();
+    private readonly WheelStepFilter _zoomWheelFilter = WheelStepFilter.CreateForZoom();
 
     // 고정 해제된 상단 · 하단 바를 불러내는 영역 = 각 바가 차지하는 높이 (DIP).
     private const double MinRevealZone = 24;
@@ -44,6 +53,8 @@ public partial class MainWindow : Window
     private double _bottomBarExtent = 170; // 컨트롤 줄 + 썸네일 + 아래 여백
     private bool _menuHover;
     private bool _barHover;
+    private bool _openingTopMenu;
+    private MenuItem? _pendingTopMenu;
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -54,6 +65,10 @@ public partial class MainWindow : Window
         var isMac = OperatingSystem.IsMacOS();
         MacCaptionPanel.IsVisible = isMac;
         WinCaptionPanel.IsVisible = !isMac;
+        if (isMac)
+        {
+            ApplyMacMenuGestures();
+        }
 
         // 전체 화면에서 Avalonia 의 타이틀바 팝오버가 직접 그린 상단 바와 겹치지 않게 한다 (MainWindow.axaml 참고).
         if (Resources.TryGetResource("NoDrawnDecorations", null, out var decorations) && decorations is ControlTheme theme)
@@ -71,6 +86,31 @@ public partial class MainWindow : Window
 
         _vm.LayoutChanged += OnLayoutChanged;
         _vm.PropertyChanged += OnViewModelPropertyChanged;
+
+        TopMenu.Closed += (_, _) =>
+        {
+            if (_openingTopMenu)
+            {
+                return;
+            }
+
+            _pendingTopMenu = null;
+            if (!OwnedWindows.Any(w => w.IsVisible))
+            {
+                Viewport.Focus();
+            }
+
+            UpdateChrome(allowHide: true);
+        };
+
+        // 드롭다운 Popup 내부 MenuItem 에 포커스가 옮겨진 상태에서도 하위 단축키 · 상단 메뉴 전환 · Esc 가 동작하게 한다.
+        foreach (var topItem in TopMenu.Items.OfType<MenuItem>())
+        {
+            foreach (var child in topItem.Items.OfType<MenuItem>())
+            {
+                child.AddHandler(KeyDownEvent, OnMenuKeyDown, RoutingStrategies.Tunnel);
+            }
+        }
 
         TopBar.SizeChanged += (_, _) =>
         {
@@ -115,6 +155,7 @@ public partial class MainWindow : Window
         Viewport.SizeChanged += (_, _) => UpdateViewport();
 
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(PointerEnteredEvent, OnWindowPointerMoved, RoutingStrategies.Tunnel);
         AddHandler(PointerMovedEvent, OnWindowPointerMoved, RoutingStrategies.Tunnel);
         PointerExited += OnWindowPointerExited;
         AddHandler(DragDrop.DragEnterEvent, OnDragOver, RoutingStrategies.Tunnel | RoutingStrategies.Bubble);
@@ -204,10 +245,20 @@ public partial class MainWindow : Window
         if (state == WindowState.Normal)
         {
             var scale = DesktopScaling;
-            w.Left = Position.X / scale;
-            w.Top = Position.Y / scale;
-            w.Width = Width;
-            w.Height = Height;
+            if (_macInFullScreen)
+            {
+                w.Left = _macRestorePosition.X / scale;
+                w.Top = _macRestorePosition.Y / scale;
+                w.Width = _macRestoreWidth;
+                w.Height = _macRestoreHeight;
+            }
+            else
+            {
+                w.Left = Position.X / scale;
+                w.Top = Position.Y / scale;
+                w.Width = Width;
+                w.Height = Height;
+            }
         }
 
         w.IsMaximized = state == WindowState.Maximized;
@@ -215,6 +266,11 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        if (_macInFullScreen)
+        {
+            MacFullScreenHelper.SetFullScreenPresentation(false);
+        }
+
         SaveWindowPlacement();
         _vm.SaveSettings();
         _vm.Dispose();
@@ -249,6 +305,13 @@ public partial class MainWindow : Window
 
     private void ApplyFullScreen(bool fullScreen)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            ApplyMacFullScreen(fullScreen);
+            Viewport.Focus();
+            return;
+        }
+
         if (fullScreen)
         {
             _restoreState = WindowState;
@@ -262,13 +325,252 @@ public partial class MainWindow : Window
         Viewport.Focus();
     }
 
+    /// <summary>
+    /// macOS 네이티브 전체 화면(toggleFullScreen:)은 OS 기본 회색 타이틀바/메뉴바가 직접 그린 상단 바와 겹친다.
+    /// WindowDecorations(styleMask) 는 유지해 마우스 이동 추적과 포커스를 보존하면서,
+    /// AppKit presentationOptions 로 메뉴바 · Dock 을 숨기고 NSWindow.setFrame:display: 로 현재 모니터 전체를 원자적으로 채운다.
+    /// </summary>
+    private void ApplyMacFullScreen(bool fullScreen)
+    {
+        if (fullScreen)
+        {
+            if (!_macInFullScreen)
+            {
+                _restoreState = WindowState;
+                _macRestorePosition = Position;
+                _macRestoreWidth = Width;
+                _macRestoreHeight = Height;
+                _macRestoreFrame = MacFullScreenHelper.GetWindowFrame(this);
+            }
+
+            if (WindowState == WindowState.Maximized)
+            {
+                WindowState = WindowState.Normal;
+            }
+
+            _macInFullScreen = true;
+            MacFullScreenHelper.SetFullScreenPresentation(true);
+
+            void FillScreen()
+            {
+                if (!_macInFullScreen)
+                {
+                    return;
+                }
+
+                if (MacFullScreenHelper.FillCurrentScreen(this))
+                {
+                    return;
+                }
+
+                var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+                if (screen is not null)
+                {
+                    // Cocoa setContentSize 는 좌하단 기준이므로 크기를 먼저 바꾼 뒤 Position 을 맞춘다.
+                    var scale = screen.Scaling > 0 ? screen.Scaling : DesktopScaling;
+                    Width = screen.Bounds.Width / scale;
+                    Height = screen.Bounds.Height / scale;
+                    Position = screen.Bounds.Position;
+                }
+            }
+
+            FillScreen();
+            Dispatcher.UIThread.Post(FillScreen, DispatcherPriority.Loaded);
+            OnWindowStateChanged(WindowState.FullScreen);
+        }
+        else
+        {
+            _macInFullScreen = false;
+            MacFullScreenHelper.SetFullScreenPresentation(false);
+
+            if (_macRestoreFrame is { IsValid: true } savedFrame &&
+                MacFullScreenHelper.RestoreWindowFrame(this, savedFrame))
+            {
+                _macRestoreFrame = null;
+            }
+            else if (_macRestoreWidth > 0 && _macRestoreHeight > 0)
+            {
+                Width = _macRestoreWidth;
+                Height = _macRestoreHeight;
+                Position = _macRestorePosition;
+            }
+
+            WindowState = _restoreState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
+            OnWindowStateChanged(WindowState);
+        }
+    }
+
     #endregion
 
     #region 상단 메뉴 · 하단 바 표시
 
     private bool IsMenuInUse =>
+        _openingTopMenu ||
+        TopMenu.IsOpen ||
         TopMenu.IsKeyboardFocusWithin ||
         TopMenu.Items.OfType<MenuItem>().Any(m => m.IsSubMenuOpen);
+
+    private MenuItem? GetActiveTopMenuItem() =>
+        _pendingTopMenu ?? TopMenu.Items.OfType<MenuItem>().FirstOrDefault(m => m.IsSubMenuOpen);
+
+    private void OnMenuKeyDown(object? sender, KeyEventArgs e)
+    {
+        TryHandleTopMenuKeyDown(e);
+    }
+
+    private bool TryHandleTopMenuKeyDown(KeyEventArgs e)
+    {
+        // 상단 메뉴가 열려 있을 때 Esc 는 프로그램 종료 대신 메뉴만 닫는다.
+        if (IsMenuInUse && e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
+        {
+            e.Handled = true;
+            CloseTopMenu();
+            return true;
+        }
+
+        if (KeyboardHelper.IsInputControlFocused(this))
+        {
+            return false;
+        }
+
+        // 열린 상단 메뉴의 하위 항목 단축키(예: Option+O 후 A, 또는 Option+O+A 동시 유지)를 우선 처리한다.
+        if (GetActiveTopMenuItem() is { } openMenu &&
+            e.KeyModifiers is KeyModifiers.None or KeyModifiers.Alt &&
+            KeyboardHelper.TryGetAsciiLetter(e.Key, e.PhysicalKey) is { } letter)
+        {
+            var matched = openMenu.Items
+                .OfType<MenuItem>()
+                .FirstOrDefault(m => m.IsVisible && m.IsEnabled && KeyboardHelper.ExtractAccessKey(m.Header) == letter);
+
+            if (matched is not null)
+            {
+                e.Handled = true;
+                ActivateSubMenuItem(matched);
+                return true;
+            }
+        }
+
+        // 상단 메뉴 단축키(Alt/Option + F/V/T/S/O)는 상단 바가 숨겨져 있거나 다른 메뉴가 열려 있어도 동작한다.
+        if (KeyboardHelper.GetTopMenuTarget(e.Key, e.PhysicalKey, e.KeyModifiers) is { } menuTarget)
+        {
+            e.Handled = true;
+            OpenTopMenu(menuTarget);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void ActivateSubMenuItem(MenuItem item)
+    {
+        _pendingTopMenu = null;
+        _openingTopMenu = false;
+
+        if (!item.StaysOpenOnClick)
+        {
+            TopMenu.Close();
+        }
+
+        // 모달 다이얼로그를 여는 항목(정보 · 단축키 안내 · 설정 등)도 KeyDown 중첩 없이 안전하게 실행한다.
+        Dispatcher.UIThread.Post(() =>
+        {
+            KeyboardHelper.InvokeMenuItem(item);
+            UpdateChrome(allowHide: true);
+        });
+    }
+
+    private void OpenTopMenu(TopMenuTarget target)
+    {
+        var menuItem = target switch
+        {
+            TopMenuTarget.File => TopMenuFile,
+            TopMenuTarget.View => TopMenuView,
+            TopMenuTarget.Filter => TopMenuFilter,
+            TopMenuTarget.Slideshow => TopMenuSlideshow,
+            TopMenuTarget.Settings => TopMenuSettings,
+            _ => null,
+        };
+
+        if (menuItem is null)
+        {
+            return;
+        }
+
+        // 이미 같은 메뉴가 열려 있으면 닫고 본문으로 포커스를 되돌린다.
+        if (menuItem.IsSubMenuOpen)
+        {
+            CloseTopMenu();
+            return;
+        }
+
+        var wasHidden = !TopBar.IsVisible;
+        _openingTopMenu = true;
+        _pendingTopMenu = menuItem;
+        if (wasHidden)
+        {
+            TopBar.IsVisible = true;
+            UpdateChrome(allowHide: false);
+        }
+
+        void ActivateMenu()
+        {
+            try
+            {
+                // 레이아웃 대기 중 이미 하위 단축키로 닫혔거나 다른 메뉴로 바뀌었으면 중단한다.
+                if (!ReferenceEquals(_pendingTopMenu, menuItem))
+                {
+                    return;
+                }
+
+                foreach (var item in TopMenu.Items.OfType<MenuItem>())
+                {
+                    if (!ReferenceEquals(item, menuItem) && item.IsSubMenuOpen)
+                    {
+                        item.Close();
+                    }
+                }
+
+                if (!TopMenu.IsOpen)
+                {
+                    TopMenu.Open();
+                }
+
+                menuItem.Focus();
+                menuItem.Open();
+            }
+            finally
+            {
+                if (ReferenceEquals(_pendingTopMenu, menuItem))
+                {
+                    _pendingTopMenu = null;
+                    _openingTopMenu = false;
+                }
+            }
+        }
+
+        if (wasHidden)
+        {
+            // 숨겨져 있던 상단 바가 레이아웃을 마친 뒤 팝업을 열어야 메뉴 위치가 정확하다.
+            Dispatcher.UIThread.Post(ActivateMenu, DispatcherPriority.Loaded);
+        }
+        else
+        {
+            ActivateMenu();
+        }
+    }
+
+    private void CloseTopMenu()
+    {
+        _pendingTopMenu = null;
+        _openingTopMenu = false;
+        TopMenu.Close();
+        if (!OwnedWindows.Any(w => w.IsVisible))
+        {
+            Viewport.Focus();
+        }
+
+        UpdateChrome(allowHide: true);
+    }
 
     private void UpdateChrome(bool allowHide)
     {
@@ -410,10 +712,16 @@ public partial class MainWindow : Window
 
     private void OnWindowStateChanged(WindowState state)
     {
+        if (_macInFullScreen)
+        {
+            MacFullScreenHelper.SetFullScreenPresentation(state != WindowState.Minimized);
+        }
+
         UpdateMaximizedMargin();
 
         // 전체 화면도 최대화처럼 "복원" 아이콘을 보여 주고, 누르면 창 모드로 돌아간다.
-        var (icon, tip) = CaptionButtonState(state);
+        var effectiveState = _vm.IsFullScreen ? WindowState.FullScreen : state;
+        var (icon, tip) = CaptionButtonState(effectiveState, OperatingSystem.IsMacOS());
         if (this.TryFindResource(icon, ActualThemeVariant, out var resource) &&
             resource is Avalonia.Media.Geometry geometry)
         {
@@ -424,10 +732,24 @@ public partial class MainWindow : Window
         ToolTip.SetTip(MacMaximizeButton, tip);
     }
 
-    /// <summary>창 상태에 맞는 최대화 버튼 아이콘(리소스 키)과 도움말.</summary>
-    internal static (string Icon, string Tip) CaptionButtonState(WindowState state) => state switch
+    private void ApplyMacMenuGestures()
     {
-        WindowState.FullScreen => ("IconRestore", "창 모드로 전환 (Alt+Enter)"),
+        MenuOpenFolder.InputGesture = new KeyGesture(Key.O, KeyModifiers.Meta | KeyModifiers.Shift);
+        MenuOpenFile.InputGesture = new KeyGesture(Key.O, KeyModifiers.Meta);
+        MenuExit.InputGesture = new KeyGesture(Key.Q, KeyModifiers.Meta);
+        MenuResetZoom.InputGesture = new KeyGesture(Key.D0, KeyModifiers.Meta);
+        MenuFullScreen.InputGesture = new KeyGesture(Key.F, KeyModifiers.Control | KeyModifiers.Meta);
+        MenuSettings.InputGesture = new KeyGesture(Key.OemComma, KeyModifiers.Meta);
+        ContextDeleteFile.InputGesture = new KeyGesture(Key.Back, KeyModifiers.Meta);
+        ContextFullScreen.InputGesture = new KeyGesture(Key.F, KeyModifiers.Control | KeyModifiers.Meta);
+        ContextExit.InputGesture = new KeyGesture(Key.Q, KeyModifiers.Meta);
+        ToolTip.SetTip(ResetZoomButton, "배율 초기화 (⌘0)");
+    }
+
+    /// <summary>창 상태에 맞는 최대화 버튼 아이콘(리소스 키)과 도움말.</summary>
+    internal static (string Icon, string Tip) CaptionButtonState(WindowState state, bool isMacOs = false) => state switch
+    {
+        WindowState.FullScreen => ("IconRestore", isMacOs ? "창 모드로 전환 (⌃⌘F)" : "창 모드로 전환 (Alt+Enter)"),
         WindowState.Maximized => ("IconRestore", "이전 크기로 복원"),
         _ => ("IconMaximize", "최대화"),
     };
@@ -454,12 +776,17 @@ public partial class MainWindow : Window
         // 포커스가 메인 창에 남아 있는 환경(Linux 등)에서도 Esc 로 열린 다이얼로그를 닫는다.
         if (OwnedWindows.LastOrDefault(w => w.IsVisible) is { } activeDialog)
         {
-            if (e.Key == Key.Escape)
+            if (KeyboardHelper.IsCloseDialogKey(e.Key, e.KeyModifiers))
             {
                 activeDialog.Close();
                 e.Handled = true;
             }
 
+            return;
+        }
+
+        if (TryHandleTopMenuKeyDown(e))
+        {
             return;
         }
 
@@ -572,6 +899,12 @@ public partial class MainWindow : Window
                 // 키 이벤트 처리가 끝난 뒤 확인 대화 상자를 연다 (Enter 로 이미지 목록을 여는 것과 같은 방식).
                 Dispatcher.UIThread.Post(() => _vm.DeleteCurrentFileCommand.Execute(null));
                 break;
+            case ShortcutAction.Minimize:
+                WindowState = WindowState.Minimized;
+                break;
+            case ShortcutAction.OpenSettings:
+                Dispatcher.UIThread.Post(() => _vm.ShowSettingsCommand.Execute(null));
+                break;
             default:
                 e.Handled = false;
                 break;
@@ -675,28 +1008,43 @@ public partial class MainWindow : Window
 
         if (modifiers.HasFlag(KeyModifiers.Shift))
         {
-            _offsetY += e.Delta.Y * 60.0;
-            ClampAndApply();
+            var panDelta = WheelScrollHelper.ScaleContinuousDelta(e.Delta.Y);
+            if (Math.Abs(panDelta) > 0)
+            {
+                _offsetY += panDelta * 60.0;
+                ClampAndApply();
+            }
+
             return;
         }
 
         var zoom = _vm.MouseWheelAction == MouseWheelAction.Zoom;
-        if (modifiers.HasFlag(KeyModifiers.Control))
+        if (modifiers.HasFlag(KeyModifiers.Control) || modifiers.HasFlag(KeyModifiers.Meta))
         {
             zoom = !zoom;
         }
 
         if (zoom)
         {
-            ZoomAt(e.GetPosition(Viewport), e.Delta.Y > 0);
-        }
-        else if (e.Delta.Y > 0)
-        {
-            _vm.PreviousCommand.Execute(null);
+            _navWheelFilter.Reset();
+            var step = _zoomWheelFilter.Process(e.Delta.Y);
+            if (step != 0)
+            {
+                ZoomAt(e.GetPosition(Viewport), step > 0);
+            }
         }
         else
         {
-            _vm.NextCommand.Execute(null);
+            _zoomWheelFilter.Reset();
+            var step = _navWheelFilter.Process(e.Delta.Y);
+            if (step > 0)
+            {
+                _vm.PreviousCommand.Execute(null);
+            }
+            else if (step < 0)
+            {
+                _vm.NextCommand.Execute(null);
+            }
         }
     }
 
@@ -881,8 +1229,9 @@ public partial class MainWindow : Window
     {
         if (listBox.FindDescendantOfType<ScrollViewer>() is { } scroll)
         {
+            var delta = WheelScrollHelper.GetHorizontalStripDelta(e.Delta);
             scroll.Offset = new Vector(
-                Math.Max(0, scroll.Offset.X - e.Delta.Y * 48),
+                Math.Max(0, scroll.Offset.X - delta * 48),
                 scroll.Offset.Y);
             e.Handled = true;
         }

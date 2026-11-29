@@ -38,7 +38,7 @@ public partial class ImageListWindow : Window
     /// </summary>
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
+        if (KeyboardHelper.IsCloseDialogKey(e.Key, e.KeyModifiers))
         {
             Close(false);
             e.Handled = true;
@@ -165,8 +165,9 @@ public partial class ImageListWindow : Window
     {
         if (strip.FindDescendantOfType<ScrollViewer>() is { } scroll)
         {
+            var delta = WheelScrollHelper.GetHorizontalStripDelta(e.Delta);
             scroll.Offset = new Avalonia.Vector(
-                Math.Max(0, scroll.Offset.X - e.Delta.Y * 48),
+                Math.Max(0, scroll.Offset.X - delta * 48),
                 scroll.Offset.Y);
             e.Handled = true;
         }
