@@ -1,5 +1,6 @@
 using Avalonia.Media.Imaging;
 using ImageViewer.Models;
+using ImageViewer.Services.Color;
 using ImageViewer.Services.ImageSources;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -22,10 +23,12 @@ public sealed class ThumbnailService
     private readonly Lock _lock = new();
     private int _generation;
     private int _workers;
+    private readonly ColorManagementService? _color;
 
-    public ThumbnailService(SettingsService settings, ILogger<ThumbnailService>? logger = null)
+    public ThumbnailService(SettingsService settings, ILogger<ThumbnailService>? logger = null, ColorManagementService? color = null)
     {
         _settings = settings;
+        _color = color;
         _logger = logger ?? NullLogger<ThumbnailService>.Instance;
     }
 
@@ -123,7 +126,8 @@ public sealed class ThumbnailService
             .GetAwaiter().GetResult();
 
         var maxPixels = (long)_settings.Current.Limits.MaxImageMegapixels * 1_000_000;
-        var (image, _) = ImageLoaderService.Decode(stream, maxPixels, request.PixelSize * 2, request.Info.Name);
+        var output = _color?.Current ?? OutputColorProfile.Srgb;
+        var (image, _) = ImageLoaderService.Decode(stream, maxPixels, request.PixelSize * 2, request.Info.Name, output: output);
         using (image)
         {
             image.Thumbnail(new ImageMagick.MagickGeometry(request.PixelSize, request.PixelSize));

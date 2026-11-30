@@ -3,6 +3,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using ImageMagick;
 using ImageViewer.Models;
+using ImageViewer.Services.Color;
 using SkiaSharp;
 
 namespace ImageViewer.Services;
@@ -16,9 +17,11 @@ public sealed class AnimationSource
 {
     private readonly byte[] _data;
 
-    private AnimationSource(byte[] data, string format, int width, int height, int[] delaysMs)
+    private AnimationSource(byte[] data, string format, int width, int height, int[] delaysMs, OutputColorProfile output, string? sourceColorProfile)
     {
         _data = data;
+        Output = output;
+        SourceColorProfile = sourceColorProfile;
         Format = format;
         Width = width;
         Height = height;
@@ -26,6 +29,15 @@ public sealed class AnimationSource
     }
 
     public string Format { get; }
+
+    /// <summary>프레임을 변환할 화면 색 공간 (Skia 가 디코딩하면서 변환한다).</summary>
+    public OutputColorProfile Output { get; }
+
+    /// <summary>파일에 색 프로필이 있으면 그 설명, 없으면 null (sRGB 로 간주).</summary>
+    public string? SourceColorProfile { get; }
+
+    /// <summary>프레임 디코딩 대상 색 공간.</summary>
+    internal SKColorSpace TargetColorSpace => Output.SkiaColorSpace;
 
     /// <summary>캔버스(전체 화면) 크기.</summary>
     public int Width { get; }
@@ -65,7 +77,7 @@ public sealed class AnimationSource
     /// <summary>
     /// 프레임이 2개 이상인 애니메이션이면 정보를 만든다. 애니메이션이 아니거나 이 디코더로 읽을 수 없으면 null.
     /// </summary>
-    internal static AnimationSource? TryCreate(byte[] data, string format)
+    internal static AnimationSource? TryCreate(byte[] data, string format, OutputColorProfile? output = null)
     {
         using var codec = OpenCodec(data);
         if (codec is null || codec.FrameCount < 2)
@@ -74,7 +86,8 @@ public sealed class AnimationSource
         }
 
         var delays = NormalizeDelays(codec.FrameInfo.Select(f => f.Duration).ToArray(), format);
-        return new AnimationSource(data, format, codec.Info.Width, codec.Info.Height, delays);
+        var embedded = codec.Info.ColorSpace is { IsSrgb: false } ? "포함된 ICC 프로필" : null;
+        return new AnimationSource(data, format, codec.Info.Width, codec.Info.Height, delays, output ?? OutputColorProfile.Srgb, embedded);
     }
 
     internal SKCodec OpenCodec() => OpenCodec(_data) ?? throw new ImageLoadException("애니메이션을 읽을 수 없습니다.");
@@ -85,7 +98,7 @@ public sealed class AnimationSource
     internal MagickImage DecodeFirstFrame()
     {
         using var codec = OpenCodec();
-        var info = new SKImageInfo(Width, Height, SKColorType.Bgra8888, SKAlphaType.Unpremul);
+        var info = new SKImageInfo(Width, Height, SKColorType.Bgra8888, SKAlphaType.Unpremul, TargetColorSpace);
         using var bitmap = new SKBitmap(info);
         bitmap.Erase(SKColors.Transparent);
         var result = codec.GetPixels(info, bitmap.GetPixels(), new SKCodecOptions(0));
@@ -261,7 +274,7 @@ public sealed class AnimationPlayback : IDisposable
         {
             using var codec = _source.OpenCodec();
             var frameInfos = codec.FrameInfo;
-            var info = new SKImageInfo(_frameWidth, _frameHeight, SKColorType.Bgra8888, SKAlphaType.Premul);
+            var info = new SKImageInfo(_frameWidth, _frameHeight, SKColorType.Bgra8888, SKAlphaType.Premul, _source.TargetColorSpace);
             using var canvas = new SKBitmap(info);
             var held = -1; // canvas 에 합성되어 있는 프레임
             var next = 0;

@@ -178,6 +178,24 @@ GitHub 저장소(`ImageViewer.csproj` 의 `UpdateRepository`, 현재 `edith2580/
   `Software\ImageViewer\Capabilities`, `Software\RegisteredApplications\ImageViewer`. 대상은 지원하는 모든 이미지 확장자와 .zip / .cbz.
 - 제거 프로그램(`--unregister-shell`)이 탐색기 메뉴와 함께 지운다.
 
+## 화면 색 관리
+
+보기 메뉴 · 우클릭 메뉴의 **색 관리** 에서 고른다 (기본: 자동).
+
+| 방식 | 동작 |
+| --- | --- |
+| 자동 (모니터 색 프로필) | 창이 있는 모니터의 색 프로필로 변환. 광색역 모니터면 P3 · Adobe RGB 사진이 제 색으로, sRGB 이미지는 과포화 없이 보인다. Windows 자동 색 관리 · HDR 이 켜져 있거나 모니터 프로필이 sRGB 면 sRGB |
+| sRGB | 항상 sRGB (광색역 색은 sRGB 범위로 줄인다) |
+| Display P3 / Adobe RGB 모니터로 간주 | 프로필이 없는 광색역 모니터용 |
+
+- Avalonia 는 화면에 색 공간을 지정하지 않아 macOS · Windows 모두 앱이 그린 값이 모니터에 그대로 간다. 그래서 이미지를 디코딩할 때 출력 색 공간으로 변환한다
+  (프로필 없는 이미지는 sRGB 로 간주, CMYK 는 프로필이 없으면 US Web Coated SWOP).
+- 모니터 프로필: Windows 는 디스플레이에 지정된 ICC (색 관리 / 디스플레이 설정), macOS 는 화면 색 공간(NSScreen.colorSpace). Linux 는 sRGB.
+  창을 다른 모니터로 옮기거나 다시 활성화하면 다시 읽고, 바뀌면 이미지 · 썸네일을 다시 만든다.
+- GIF / WebP 애니메이션은 SkiaSharp 가 프레임을 디코딩하면서 같은 색 공간으로 변환한다 (LUT 기반 모니터 프로필은 Skia 가 읽지 못해 sRGB).
+- 이미지 정보(Tab)에 원본 색 프로필과 화면 출력 색 공간을 표시한다.
+- 회색조 이미지는 변환하지 않는다.
+
 ## 설정 파일
 
 `%LOCALAPPDATA%\ImageViewer\settings.json` (없거나 손상되면 기본값 사용, 종료 시 저장).

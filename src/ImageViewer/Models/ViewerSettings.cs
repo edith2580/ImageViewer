@@ -96,6 +96,9 @@ public sealed class DisplaySettings
 
     public ImageFilter Filter { get; set; } = ImageFilter.None;
 
+    /// <summary>색 관리: 자동이면 모니터 색 프로필(광색역 포함)에 맞춰 표시한다.</summary>
+    public ColorManagementMode ColorMode { get; set; } = ColorManagementMode.Auto;
+
     /// <summary>휠: 기본은 위 = 이전 이미지, 아래 = 다음 이미지 (Ctrl+휠은 확대/축소).</summary>
     public MouseWheelAction MouseWheel { get; set; } = MouseWheelAction.Navigate;
 

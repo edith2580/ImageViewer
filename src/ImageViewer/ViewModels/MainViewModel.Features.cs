@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 using ImageViewer.Helpers;
 using ImageViewer.Models;
 using ImageViewer.Services;
+using ImageViewer.Services.Color;
 using ImageViewer.Services.ImageSources;
 using Microsoft.Extensions.Logging;
 
@@ -294,10 +295,37 @@ public sealed partial class MainViewModel
 
     private void UpdateImageInfo(ImageInfo info, DecodedImage? decoded)
     {
-        InfoItems = BuildInfoItems(info, decoded, _transform);
+        InfoItems = BuildInfoItems(info, decoded, _transform, CurrentColorInfo());
     }
 
-    internal static IReadOnlyList<MetadataItem> BuildInfoItems(ImageInfo info, DecodedImage? decoded, ImageTransform transform)
+    /// <summary>정보 패널의 "색 관리" 내용을 새로 고친다 (색 관리 방식 · 모니터가 바뀐 경우).</summary>
+    private void RefreshImageInfo()
+    {
+        if (CurrentImage is { } info)
+        {
+            UpdateImageInfo(info, _decoded);
+        }
+    }
+
+    private ColorPanelInfo CurrentColorInfo() =>
+        new(ColorModeName(Settings.Display.ColorMode), _color?.StatusText ?? "sRGB");
+
+    internal static string ColorModeName(ColorManagementMode mode) => mode switch
+    {
+        ColorManagementMode.Srgb => "sRGB",
+        ColorManagementMode.DisplayP3 => "Display P3 모니터로 간주",
+        ColorManagementMode.AdobeRgb => "Adobe RGB 모니터로 간주",
+        _ => "자동 (모니터 색 프로필)",
+    };
+
+    /// <summary>정보 패널의 색 관리 항목: 고른 방식과 지금 화면에 내보내는 색 공간 설명.</summary>
+    internal sealed record ColorPanelInfo(string Mode, string Status);
+
+    internal static IReadOnlyList<MetadataItem> BuildInfoItems(
+        ImageInfo info,
+        DecodedImage? decoded,
+        ImageTransform transform,
+        ColorPanelInfo? color = null)
     {
         var items = new List<MetadataItem>
         {
@@ -337,6 +365,16 @@ public sealed partial class MainViewModel
         {
             items.Add(new("표시 변환", transform.Describe()));
         }
+
+        // 색 관리: 이미지의 색 프로필 → 화면에 내보내는 색 공간
+        items.Add(MetadataItem.Header("색 관리"));
+        if (color is not null)
+        {
+            items.Add(new("방식", color.Mode));
+        }
+
+        items.Add(new("출력 프로필", color?.Status ?? decoded.Output.Name));
+        items.Add(new("이미지 프로필", decoded.SourceColorProfile ?? "없음 (sRGB로 간주)"));
 
         if (decoded.Exif.Count > 0)
         {

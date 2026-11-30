@@ -7,6 +7,7 @@ using Avalonia.Threading;
 using ImageMagick;
 using ImageViewer.Helpers;
 using ImageViewer.Services;
+using ImageViewer.Services.Color;
 using ImageViewer.Services.ImageSources;
 using ImageViewer.Services.Updates;
 using ImageViewer.ViewModels;
@@ -48,7 +49,10 @@ public partial class App : Application
             RegisterExceptionHandlers();
             ConfigureMagick();
 
-            _services.GetRequiredService<SettingsService>().Load();
+            var settings = _services.GetRequiredService<SettingsService>().Load();
+
+            // 화면 색 관리: 저장된 방식으로 시작한다 (모니터 정보는 창이 열린 뒤 MainWindow 가 알려 준다).
+            _services.GetRequiredService<ColorManagementService>().SetMode(settings.Display.ColorMode);
 
             // 포터블 업데이트로 남은 이전 실행 파일(.old) 정리
             _ = UpdateInstaller.CleanupLeftoversAsync(UpdateInstaller.CurrentExePath);
@@ -138,6 +142,7 @@ public partial class App : Application
 
         services.AddSingleton<SettingsService>(sp => new SettingsService(sp.GetRequiredService<ILogger<SettingsService>>()));
         services.AddSingleton<IImageSourceFactory, ImageSourceFactory>();
+        services.AddSingleton<ColorManagementService>();
         services.AddSingleton<ImageLoaderService>();
         services.AddSingleton<ImageFilterService>();
         services.AddSingleton<ImageRenderService>();

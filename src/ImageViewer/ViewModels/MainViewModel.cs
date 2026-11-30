@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.Input;
 using ImageViewer.Helpers;
 using ImageViewer.Models;
 using ImageViewer.Services;
+using ImageViewer.Services.Color;
 using ImageViewer.Services.ImageSources;
 using Microsoft.Extensions.Logging;
 
@@ -73,7 +74,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ShellIntegrationService shell,
         IDialogService dialogs,
         ILogger<MainViewModel> logger,
-        UpdateViewModel? update = null)
+        UpdateViewModel? update = null,
+        ColorManagementService? color = null)
     {
         _settingsService = settingsService;
         _sourceFactory = sourceFactory;
@@ -91,6 +93,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         _logger = logger;
         _dispatcher = Dispatcher.UIThread;
+        _color = color;
+        if (color is not null)
+        {
+            color.Changed += () => _dispatcher.Post(OnOutputColorChanged);
+        }
 
         _renderDebounce = new DispatcherTimer(DispatcherPriority.Background)
         {
@@ -414,6 +421,49 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ShowOsd(GetModeName(value));
             UpdateLayoutNow(renderImmediately: true);
         }
+    }
+
+    private readonly ColorManagementService? _color;
+
+    /// <summary>화면 색 관리 방식 (보기 메뉴 · 우클릭 메뉴의 "색 관리").</summary>
+    public ColorManagementMode ColorMode => Settings.Display.ColorMode;
+
+    /// <summary>지금 쓰는 화면 색 공간 설명 (메뉴에 표시).</summary>
+    public string ColorStatusText => "현재: " + (_color?.StatusText ?? "sRGB");
+
+    [RelayCommand]
+    private void SetColorMode(ColorManagementMode mode)
+    {
+        Settings.Display.ColorMode = mode;
+        OnPropertyChanged(nameof(ColorMode));
+        _color?.SetMode(mode);
+        OnPropertyChanged(nameof(ColorStatusText));
+        RefreshImageInfo();
+        ShowOsd("색 관리: " + (_color?.StatusText ?? "sRGB"));
+    }
+
+    /// <summary>창이 있는 모니터의 색 정보가 바뀌었을 수 있다 (창 이동 · 활성화 · 시작). MainWindow 가 부른다.</summary>
+    public void UpdateDisplayColor(DisplayColorInfo display)
+    {
+        _color?.SetDisplay(display);
+        OnPropertyChanged(nameof(ColorStatusText));
+        RefreshImageInfo();
+    }
+
+    /// <summary>
+    /// 화면 색 공간이 바뀌었다: 디코딩 · 렌더링 결과와 썸네일을 새 색 공간으로 다시 만든다.
+    /// </summary>
+    private void OnOutputColorChanged()
+    {
+        OnPropertyChanged(nameof(ColorStatusText));
+        _loader.ClearCache();
+        _renderer.ClearCache();
+        if (CurrentImage is not null)
+        {
+            _ = LoadCurrentAsync(_decoded?.PageIndex ?? 0, resetTransform: false);
+        }
+
+        RebuildThumbnails();
     }
 
     public ImageFilter Filter
@@ -1993,14 +2043,25 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             UpdateLayoutNow(renderImmediately: true);
         }
 
-        if (thumbSizeChanged && _source is not null)
+        if (thumbSizeChanged)
         {
-            _thumbnails.CancelAll();
-            _loadedThumbnails.Clear();
-            ThumbnailItems = new ObservableCollection<ThumbnailItemViewModel>(
-                _images.Select((info, i) => new ThumbnailItemViewModel(i, info, RequestThumbnail) { IsCurrent = i == CurrentIndex }));
-            RebuildComicThumbnails();
+            RebuildThumbnails();
         }
+    }
+
+    /// <summary>썸네일을 처음부터 다시 만든다 (크기 · 화면 색 공간이 바뀌었을 때).</summary>
+    private void RebuildThumbnails()
+    {
+        if (_source is null)
+        {
+            return;
+        }
+
+        _thumbnails.CancelAll();
+        _loadedThumbnails.Clear();
+        ThumbnailItems = new ObservableCollection<ThumbnailItemViewModel>(
+            _images.Select((info, i) => new ThumbnailItemViewModel(i, info, RequestThumbnail) { IsCurrent = i == CurrentIndex }));
+        RebuildComicThumbnails();
     }
 
     [RelayCommand]

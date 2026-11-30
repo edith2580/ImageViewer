@@ -10,6 +10,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using ImageViewer.Helpers;
 using ImageViewer.Models;
+using ImageViewer.Services.Color;
 using ImageViewer.ViewModels;
 using ImageViewer.Views;
 
@@ -195,9 +196,31 @@ public partial class MainWindow : Window
             UpdateChrome(allowHide: true);
             Viewport.Focus();
             UpdateViewport();
+            RefreshDisplayColor();
         };
         Closing += OnClosing;
+
+        // 화면 색 관리: 창이 다른 모니터로 옮겨 가거나, 다시 활성화될 때(색 설정을 바꾸고 돌아온 경우) 모니터 프로필을 다시 읽는다.
+        _displayColorTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _displayColorTimer.Tick += (_, _) =>
+        {
+            _displayColorTimer.Stop();
+            RefreshDisplayColor();
+        };
+        PositionChanged += (_, _) => ScheduleDisplayColorRefresh();
+        ScalingChanged += (_, _) => ScheduleDisplayColorRefresh();
+        Activated += (_, _) => ScheduleDisplayColorRefresh();
     }
+
+    private readonly DispatcherTimer _displayColorTimer;
+
+    private void ScheduleDisplayColorRefresh()
+    {
+        _displayColorTimer.Stop();
+        _displayColorTimer.Start();
+    }
+
+    private void RefreshDisplayColor() => _vm.UpdateDisplayColor(DisplayColorReader.Read(this));
 
     public MainViewModel ViewModel => _vm;
 

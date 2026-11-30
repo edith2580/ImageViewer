@@ -145,6 +145,22 @@
                     <MenuItem Header="이미지 정보" InputGesture="Tab" ToggleType="CheckBox"
                               Command="{Binding ToggleInfoPanelCommand}"
                               IsChecked="{Binding IsInfoPanelVisible, Mode=OneWay}" />
+                    <MenuItem Header="색 관리">
+                        <MenuItem Header="자동 (모니터 색 프로필)" ToggleType="CheckBox"
+                                  Command="{Binding SetColorModeCommand}" CommandParameter="{x:Static models:ColorManagementMode.Auto}"
+                                  IsChecked="{Binding ColorMode, Mode=OneWay, Converter={StaticResource EnumEquals}, ConverterParameter=Auto}" />
+                        <MenuItem Header="sRGB" ToggleType="CheckBox"
+                                  Command="{Binding SetColorModeCommand}" CommandParameter="{x:Static models:ColorManagementMode.Srgb}"
+                                  IsChecked="{Binding ColorMode, Mode=OneWay, Converter={StaticResource EnumEquals}, ConverterParameter=Srgb}" />
+                        <MenuItem Header="Display P3 모니터로 간주" ToggleType="CheckBox"
+                                  Command="{Binding SetColorModeCommand}" CommandParameter="{x:Static models:ColorManagementMode.DisplayP3}"
+                                  IsChecked="{Binding ColorMode, Mode=OneWay, Converter={StaticResource EnumEquals}, ConverterParameter=DisplayP3}" />
+                        <MenuItem Header="Adobe RGB 모니터로 간주" ToggleType="CheckBox"
+                                  Command="{Binding SetColorModeCommand}" CommandParameter="{x:Static models:ColorManagementMode.AdobeRgb}"
+                                  IsChecked="{Binding ColorMode, Mode=OneWay, Converter={StaticResource EnumEquals}, ConverterParameter=AdobeRgb}" />
+                        <Separator />
+                        <MenuItem Header="{Binding ColorStatusText}" IsEnabled="False" />
+                    </MenuItem>
                     <MenuItem x:Name="ContextDeleteFile" Header="파일 삭제 (휴지통으로)" InputGesture="Delete"
                               Command="{Binding DeleteCurrentFileCommand}" />
                     <Separator />
@@ -413,6 +429,22 @@
                             <MenuItem Header="이미지 정보" InputGesture="Tab" ToggleType="CheckBox"
                                       Command="{Binding ToggleInfoPanelCommand}"
                                       IsChecked="{Binding IsInfoPanelVisible, Mode=OneWay}" />
+                            <MenuItem Header="색 관리">
+                                <MenuItem Header="자동 (모니터 색 프로필)" ToggleType="CheckBox"
+                                          Command="{Binding SetColorModeCommand}" CommandParameter="{x:Static models:ColorManagementMode.Auto}"
+                                          IsChecked="{Binding ColorMode, Mode=OneWay, Converter={StaticResource EnumEquals}, ConverterParameter=Auto}" />
+                                <MenuItem Header="sRGB" ToggleType="CheckBox"
+                                          Command="{Binding SetColorModeCommand}" CommandParameter="{x:Static models:ColorManagementMode.Srgb}"
+                                          IsChecked="{Binding ColorMode, Mode=OneWay, Converter={StaticResource EnumEquals}, ConverterParameter=Srgb}" />
+                                <MenuItem Header="Display P3 모니터로 간주" ToggleType="CheckBox"
+                                          Command="{Binding SetColorModeCommand}" CommandParameter="{x:Static models:ColorManagementMode.DisplayP3}"
+                                          IsChecked="{Binding ColorMode, Mode=OneWay, Converter={StaticResource EnumEquals}, ConverterParameter=DisplayP3}" />
+                                <MenuItem Header="Adobe RGB 모니터로 간주" ToggleType="CheckBox"
+                                          Command="{Binding SetColorModeCommand}" CommandParameter="{x:Static models:ColorManagementMode.AdobeRgb}"
+                                          IsChecked="{Binding ColorMode, Mode=OneWay, Converter={StaticResource EnumEquals}, ConverterParameter=AdobeRgb}" />
+                                <Separator />
+                                <MenuItem Header="{Binding ColorStatusText}" IsEnabled="False" />
+                            </MenuItem>
                             <Separator />
                             <MenuItem Header="상단 · 하단 바 고정(_M)" InputGesture="Oem3" ToggleType="CheckBox"
                                       Command="{Binding ToggleMenusCommand}"

@@ -1,6 +1,7 @@
 using ImageMagick;
 using ImageViewer.Helpers;
 using ImageViewer.Models;
+using ImageViewer.Services.Color;
 using ImageViewer.Services.ImageSources;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -74,6 +75,12 @@ public sealed class DecodeResult(MagickImage image, string format)
     /// <summary>EXIF 외의 메타 정보 (PNG 텍스트 청크, 주석, IPTC, XMP 등).</summary>
     public IReadOnlyList<MetadataItem> Metadata { get; init; } = [];
 
+    /// <summary>이미지에 들어 있던 색 프로필 이름 (없으면 null = sRGB 로 간주).</summary>
+    public string? SourceColorProfile { get; init; }
+
+    /// <summary>픽셀을 변환한 출력 색 공간.</summary>
+    public OutputColorProfile Output { get; init; } = OutputColorProfile.Srgb;
+
     public void Deconstruct(out MagickImage image, out string format)
     {
         image = Image;
@@ -108,6 +115,8 @@ public sealed class DecodedImage
         FrameDelaysMs = Animation?.DelaysMs ?? [];
         Exif = result.Exif;
         Metadata = result.Metadata;
+        SourceColorProfile = result.SourceColorProfile;
+        Output = result.Output;
     }
 
     public ImageInfo Info { get; }
@@ -147,11 +156,18 @@ public sealed class DecodedImage
     /// <summary>EXIF 외의 메타 정보 (PNG 텍스트 청크, 주석, IPTC, XMP 등).</summary>
     public IReadOnlyList<MetadataItem> Metadata { get; }
 
+    /// <summary>이미지에 들어 있던 색 프로필 이름 (없으면 null = sRGB 로 간주).</summary>
+    public string? SourceColorProfile { get; }
+
+    /// <summary>픽셀을 변환한 출력 색 공간 (화면 색 관리).</summary>
+    public OutputColorProfile Output { get; }
+
     /// <summary>
     /// 렌더링 캐시 키 (이미지 + 페이지 + 디코딩 해상도).
     /// 줄여 읽은 결과와 원본 결과를 구분해, 원본으로 바꾼 뒤 흐린 렌더링이 재사용되지 않게 한다.
     /// </summary>
-    public string Key => ImageLoaderService.CacheKey(Info, PageIndex) + (IsReduced ? $"~{Width}x{Height}" : string.Empty);
+    public string Key => ImageLoaderService.CacheKey(Info, PageIndex) + (IsReduced ? $"~{Width}x{Height}" : string.Empty) +
+                         ImageLoaderService.ColorSuffix(Output);
 
     /// <summary>메모리 사용량 추정치 (8bit BGRA 기준 + 애니메이션 원본 데이터).</summary>
     public long Cost => (long)Width * Height * 4 + (Animation?.DataLength ?? 0);
@@ -225,10 +241,15 @@ public sealed class ImageLoaderService : IDisposable
     private readonly PriorityGate _foregroundGate = new(capacity: 2, burstCapacity: 4);
     private readonly SemaphoreSlim _backgroundGate = new(2, 2);
     private readonly SharedWork<string, DecodedImage> _decodes = new();
+    private readonly ColorManagementService? _color;
 
-    public ImageLoaderService(SettingsService settings, ILogger<ImageLoaderService>? logger = null)
+    public ImageLoaderService(
+        SettingsService settings,
+        ILogger<ImageLoaderService>? logger = null,
+        ColorManagementService? color = null)
     {
         _settings = settings;
+        _color = color;
         _logger = logger ?? NullLogger<ImageLoaderService>.Instance;
         _cache = new LruCache<string, DecodedImage>(
             maxCount: 8,
@@ -243,6 +264,12 @@ public sealed class ImageLoaderService : IDisposable
     public const int MaxFrames = 1000;
 
     internal static string CacheKey(ImageInfo info, int pageIndex) => $"{info.Key}#{pageIndex}";
+
+    /// <summary>캐시 키의 색 공간 부분 (sRGB 면 비어 있다).</summary>
+    internal static string ColorSuffix(OutputColorProfile output) => output.IsSrgb ? string.Empty : "@" + output.Key;
+
+    /// <summary>지금 이미지를 변환할 화면 색 공간.</summary>
+    public OutputColorProfile Output => _color?.Current ?? OutputColorProfile.Srgb;
 
     public Task<DecodedImage> LoadAsync(IImageSource source, ImageInfo info, CancellationToken cancellationToken) =>
         LoadAsync(source, info, 0, target: null, cancellationToken);
@@ -266,7 +293,8 @@ public sealed class ImageLoaderService : IDisposable
         CancellationToken cancellationToken,
         bool background = false)
     {
-        var fullKey = CacheKey(info, pageIndex);
+        var output = Output;
+        var fullKey = CacheKey(info, pageIndex) + ColorSuffix(output);
         var reducedKey = fullKey + ReducedSuffix;
         var requestKey = target is null
             ? fullKey
@@ -281,7 +309,7 @@ public sealed class ImageLoaderService : IDisposable
 
             var decoded = await _decodes.RunAsync(
                 requestKey,
-                () => DecodeAndCacheAsync(source, info, pageIndex, target, background, cancellationToken),
+                () => DecodeAndCacheAsync(source, info, pageIndex, target, output, background, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
 
             // 결과는 캐시가 소유한다. 호출자 몫의 참조를 얻는다 (그 사이 캐시에서 밀려나 해제되었으면 다시 읽는다).
@@ -302,6 +330,7 @@ public sealed class ImageLoaderService : IDisposable
         ImageInfo info,
         int pageIndex,
         DecodeTarget? target,
+        OutputColorProfile output,
         bool background,
         CancellationToken cancellationToken)
     {
@@ -311,7 +340,7 @@ public sealed class ImageLoaderService : IDisposable
             : await _foregroundGate.EnterAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var fullKey = CacheKey(info, pageIndex);
+            var fullKey = CacheKey(info, pageIndex) + ColorSuffix(output);
             if (TryGetSuitable(fullKey, fullKey + ReducedSuffix, target, out var cached))
             {
                 cached.Release(); // 캐시가 가진 참조만 남긴다
@@ -324,13 +353,13 @@ public sealed class ImageLoaderService : IDisposable
             var decoded = await Task.Run(async () =>
             {
                 await using var stream = await OpenSeekableAsync(source, info, CancellationToken.None).ConfigureAwait(false);
-                var result = Decode(stream, MaxPixels, thumbnailHint: null, info.Name, pageIndex, target);
+                var result = Decode(stream, MaxPixels, thumbnailHint: null, info.Name, pageIndex, target, output);
                 return new DecodedImage(info, result);
             }).ConfigureAwait(false);
 
             // 새로 만든 참조는 캐시가 소유한다.
             // (범위를 벗어난 페이지를 요청했으면 실제 페이지 키로 저장된다)
-            _cache.Add(CacheKey(info, decoded.PageIndex) + (decoded.IsReduced ? ReducedSuffix : string.Empty), decoded);
+            _cache.Add(CacheKey(info, decoded.PageIndex) + ColorSuffix(output) + (decoded.IsReduced ? ReducedSuffix : string.Empty), decoded);
             return decoded;
         }
         finally
@@ -420,7 +449,7 @@ public sealed class ImageLoaderService : IDisposable
     /// 공통 디코딩 절차.
     /// 1) 헤더 검사로 스크립트/문서 포맷 거부 2) Ping 으로 포맷·픽셀 수 검증
     /// 3) GIF / WebP 애니메이션은 첫 프레임만 디코딩 (나머지는 재생하며 디코딩), 다중 페이지 TIFF 는 페이지 수 확인
-    /// 4) 디코딩 5) EXIF 읽기 · 방향 반영 6) sRGB 변환
+    /// 4) 디코딩 5) EXIF 읽기 · 방향 반영 6) 화면 색 공간(<paramref name="output"/>, 기본 sRGB)으로 변환
     /// 내용으로 포맷을 판별할 수 없는 경우(ICO, TGA, RAW 등)에는 파일 확장자를 힌트로 다시 시도한다.
     /// 썸네일(<paramref name="thumbnailHint"/>)은 항상 첫 프레임 / 첫 페이지만 읽는다.
     /// </summary>
@@ -430,8 +459,10 @@ public sealed class ImageLoaderService : IDisposable
         uint? thumbnailHint,
         string? fileName = null,
         int pageIndex = 0,
-        DecodeTarget? target = null)
+        DecodeTarget? target = null,
+        OutputColorProfile? output = null)
     {
+        output ??= OutputColorProfile.Srgb;
         Span<byte> header = stackalloc byte[64];
         var read = stream.Read(header);
         stream.Position = 0;
@@ -511,7 +542,7 @@ public sealed class ImageLoaderService : IDisposable
 
         // 애니메이션: 첫 프레임만 바로 디코딩하고, 나머지는 재생하면서 차례로 디코딩한다 (AnimationPlayback).
         // ImageMagick 은 첫 프레임만 요청해도 모든 프레임을 풀기 때문에 큰 애니메이션에서 수 초 · 수 GB 가 든다.
-        if (animated && TryReadAnimation(stream, formatName, maxPixels, keepAnimation: thumbnailHint is null) is { } animation)
+        if (animated && TryReadAnimation(stream, formatName, maxPixels, keepAnimation: thumbnailHint is null, output) is { } animation)
         {
             return animation;
         }
@@ -540,9 +571,11 @@ public sealed class ImageLoaderService : IDisposable
             var exif = thumbnailHint is null ? ExifReader.Read(image) : [];
             var metadata = thumbnailHint is null ? MetadataReader.Read(image, exif) : [];
             image.AutoOrient();
-            NormalizeColor(image);
+            var sourceProfile = NormalizeColor(image, output);
             return new DecodeResult(image, formatName)
             {
+                SourceColorProfile = sourceProfile,
+                Output = output,
                 OriginalWidth = Math.Max(originalWidth, image.Width),
                 OriginalHeight = Math.Max(originalHeight, image.Height),
                 PageIndex = page,
@@ -626,7 +659,7 @@ public sealed class ImageLoaderService : IDisposable
     /// 애니메이션이 아니거나 읽을 수 없으면 null (ImageMagick 으로 다시 읽는다).
     /// 캔버스가 픽셀 수 한도를 넘으면 <see cref="ImageLoadException"/>.
     /// </summary>
-    private static DecodeResult? TryReadAnimation(Stream stream, string formatName, long maxPixels, bool keepAnimation)
+    private static DecodeResult? TryReadAnimation(Stream stream, string formatName, long maxPixels, bool keepAnimation, OutputColorProfile output)
     {
         stream.Position = 0;
         var data = new byte[stream.Length];
@@ -636,7 +669,7 @@ public sealed class ImageLoaderService : IDisposable
         AnimationSource? animation;
         try
         {
-            animation = AnimationSource.TryCreate(data, formatName);
+            animation = AnimationSource.TryCreate(data, formatName, output);
         }
         catch (ImageLoadException)
         {
@@ -659,6 +692,8 @@ public sealed class ImageLoaderService : IDisposable
             return new DecodeResult(first, formatName)
             {
                 Animation = keepAnimation ? animation : null,
+                SourceColorProfile = animation.SourceColorProfile,
+                Output = output,
             };
         }
         catch (ImageLoadException)
@@ -694,27 +729,50 @@ public sealed class ImageLoaderService : IDisposable
         return new MagickImage(best);
     }
 
-    private static void NormalizeColor(MagickImage image)
+    /// <summary>
+    /// 색 공간 변환: 이미지에 들어 있는 프로필(없으면 sRGB 로 간주)에서 화면 색 공간(<paramref name="output"/>)으로.
+    /// - CMYK: 프로필이 없으면 US Web Coated (SWOP) 로 간주
+    /// - 광색역 RGB 프로필(Adobe RGB, Display P3 등): 출력이 sRGB 면 sRGB 범위로 줄어들고, 광색역 출력이면 색이 유지된다
+    /// - 프로필 없는 RGB: sRGB 로 보고 출력 색 공간으로 변환 (출력이 sRGB 면 그대로)
+    /// - 회색조: 변환하지 않는다
+    /// </summary>
+    /// <returns>이미지에 들어 있던 색 프로필 이름 (없으면 null).</returns>
+    internal static string? NormalizeColor(MagickImage image, OutputColorProfile output)
     {
+        string? sourceName = null;
         try
         {
             var profile = image.GetColorProfile();
+            sourceName = profile is null ? null : string.IsNullOrWhiteSpace(profile.Description) ? "(이름 없는 프로필)" : profile.Description.Trim();
+            var target = output.MagickProfile ?? ColorProfiles.SRGB;
+
             if (image.ColorSpace == ColorSpace.CMYK)
             {
                 if (profile is null)
                 {
-                    image.TransformColorSpace(ColorProfiles.USWebCoatedSWOP, ColorProfiles.SRGB);
+                    image.TransformColorSpace(ColorProfiles.USWebCoatedSWOP, target);
                 }
                 else
                 {
-                    image.TransformColorSpace(ColorProfiles.SRGB);
+                    image.TransformColorSpace(target);
                 }
             }
-            else if (profile is not null && profile.ColorSpace == ColorSpace.sRGB &&
-                     !string.Equals(profile.Description, ColorProfiles.SRGB.Description, StringComparison.Ordinal))
+            else if (image.ColorSpace is ColorSpace.Gray or ColorSpace.LinearGray)
             {
-                // 광색역 RGB 프로파일(Adobe RGB, Display P3 등)을 sRGB 로 변환
-                image.TransformColorSpace(ColorProfiles.SRGB);
+                // 회색조는 그대로 둔다 (RGB 프로필로 바꾸려면 3채널로 늘려야 한다)
+            }
+            else if (profile is not null && profile.ColorSpace == ColorSpace.sRGB)
+            {
+                // 이미지에 RGB 프로필이 있다: 출력과 같은 프로필이 아니면 변환
+                if (!string.Equals(profile.Description, target.Description, StringComparison.Ordinal))
+                {
+                    image.TransformColorSpace(target);
+                }
+            }
+            else if (!output.IsSrgb)
+            {
+                // 프로필 없는 RGB 는 sRGB 로 보고 출력 색 공간으로 변환
+                image.TransformColorSpace(ColorProfiles.SRGB, target);
             }
 
             if (image.ColorSpace is not (ColorSpace.sRGB or ColorSpace.Gray or ColorSpace.RGB or ColorSpace.Transparent))
@@ -726,6 +784,8 @@ public sealed class ImageLoaderService : IDisposable
         {
             // 색상 변환 실패는 표시를 막지 않는다.
         }
+
+        return sourceName;
     }
 
     internal static string DescribeMagickError(MagickException ex) => ex switch

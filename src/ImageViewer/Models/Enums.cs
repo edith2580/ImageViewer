@@ -10,6 +10,24 @@ public enum DisplayMode
     Fill,
 }
 
+/// <summary>
+/// 화면 색 관리. 이미지를 어떤 색 공간으로 변환해 모니터에 보낼지.
+/// </summary>
+public enum ColorManagementMode
+{
+    /// <summary>모니터 색 프로필을 따른다 (광색역 모니터면 광색역, 운영체제가 색을 맞추는 중이면 sRGB).</summary>
+    Auto,
+
+    /// <summary>항상 sRGB (광색역 색은 sRGB 범위로 줄인다).</summary>
+    Srgb,
+
+    /// <summary>모니터를 Display P3 로 보고 변환 (프로필이 없는 P3 모니터용).</summary>
+    DisplayP3,
+
+    /// <summary>모니터를 Adobe RGB 로 보고 변환.</summary>
+    AdobeRgb,
+}
+
 /// <summary>화면 표시용 이미지 필터 (단축키 U / I / S).</summary>
 public enum ImageFilter
 {
