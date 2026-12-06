@@ -206,7 +206,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private string? _errorMessage;
 
     [ObservableProperty]
-    private string? _placeholderMessage = "폴더, ZIP 또는 이미지 파일을 열어 주세요.\n(파일 메뉴 · 드래그 앤 드롭 · 탐색기 우클릭 메뉴)";
+    private string? _placeholderMessage = "폴더, 압축 파일(ZIP · 7z · RAR · TAR) 또는 이미지 파일을 열어 주세요.\n(파일 메뉴 · 드래그 앤 드롭 · 탐색기 우클릭 메뉴)";
 
     [ObservableProperty]
     private bool _isLoading;
@@ -645,7 +645,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>폴더, ZIP 또는 이미지 파일 경로를 연다.</summary>
+    /// <summary>폴더, 압축 파일 또는 이미지 파일 경로를 연다.</summary>
     public async Task OpenPathAsync(string path)
     {
         var version = ++_openVersion;
@@ -2091,7 +2091,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>자동 업데이트 (메인 창 오른쪽 위 알림, 정보 창). 테스트에서는 없을 수 있다.</summary>
     public UpdateViewModel? Update { get; }
 
-    /// <summary>업데이트 뒤 다시 열 경로: 폴더의 이미지는 그 파일, ZIP 은 ZIP 파일.</summary>
+    /// <summary>업데이트 뒤 다시 열 경로: 폴더의 이미지는 그 파일, 압축 파일은 그 압축 파일.</summary>
     public string? RelaunchPath =>
         CurrentImage is { SourceType: ImageSourceType.File, FullPath: { } file } && File.Exists(file)
             ? file

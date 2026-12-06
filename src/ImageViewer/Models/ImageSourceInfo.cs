@@ -1,6 +1,6 @@
 namespace ImageViewer.Models;
 
-/// <summary>현재 열려 있는 이미지 소스(폴더 또는 ZIP) 정보.</summary>
+/// <summary>현재 열려 있는 이미지 소스(폴더 또는 압축 파일) 정보.</summary>
 public sealed record ImageSourceInfo(string Path, ImageSourceType SourceType)
 {
     public string DisplayName
@@ -13,5 +13,5 @@ public sealed record ImageSourceInfo(string Path, ImageSourceType SourceType)
         }
     }
 
-    public string Label => SourceType == ImageSourceType.Zip ? "ZIP" : "폴더";
+    public string Label => SourceType == ImageSourceType.Zip ? "압축 파일" : "폴더";
 }

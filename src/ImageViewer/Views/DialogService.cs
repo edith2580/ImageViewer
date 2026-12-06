@@ -50,15 +50,16 @@ public sealed class DialogService : IDialogService
         return RunModal(async () =>
         {
             var patterns = Helpers.ImageFormatHelper.SupportedExtensions.Select(e => "*" + e).ToArray();
-            var allSupported = patterns.Concat(["*.zip", "*.cbz"]).ToArray();
+            var archives = Helpers.ImageFormatHelper.ArchiveExtensions.Select(e => "*" + e).ToArray();
+            var allSupported = patterns.Concat(archives).ToArray();
             var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "이미지 또는 ZIP 파일 열기",
+                Title = "이미지 또는 압축 파일 열기",
                 AllowMultiple = false,
                 FileTypeFilter =
                 [
-                    new FilePickerFileType("이미지 및 ZIP") { Patterns = allSupported },
-                    new FilePickerFileType("ZIP 파일") { Patterns = ["*.zip", "*.cbz"] },
+                    new FilePickerFileType("이미지 및 압축 파일") { Patterns = allSupported },
+                    new FilePickerFileType("압축 파일 (ZIP · 7z · RAR · TAR)") { Patterns = archives },
                     new FilePickerFileType("이미지 파일") { Patterns = patterns },
                     FilePickerFileTypes.All,
                 ],

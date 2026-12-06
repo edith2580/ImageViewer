@@ -84,7 +84,7 @@ public class ImageFormatHelperTests
 
     [Fact]
     public void Zip_detection() =>
-        Assert.True(ImageFormatHelper.IsZipFile(@"D:\Archives\images.ZIP") && ImageFormatHelper.IsZipFile("comic.cbz"));
+        Assert.True(ImageFormatHelper.IsArchiveFile(@"D:\Archives\images.ZIP") && ImageFormatHelper.IsArchiveFile("comic.cbz"));
 }
 
 public class CommandLineHelperTests

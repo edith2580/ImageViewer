@@ -18,7 +18,10 @@ public static class LinuxDesktopRegistration
         "image/heic;image/heif;image/avif;image/x-icon;image/jxl;image/jp2;" +
         "image/x-tga;image/vnd.adobe.photoshop;image/x-portable-pixmap;" +
         "image/x-portable-graymap;image/x-portable-bitmap;image/x-portable-anymap;" +
-        "image/x-dcraw;application/zip;application/vnd.comicbook+zip;inode/directory;";
+        "image/x-dcraw;application/zip;application/vnd.comicbook+zip;" +
+        "application/x-7z-compressed;application/x-cb7;application/vnd.rar;application/x-rar;" +
+        "application/x-rar-compressed;application/vnd.comicbook-rar;application/x-cbr;" +
+        "application/x-tar;application/x-cbt;inode/directory;";
 
     public static string GetExecutablePath()
     {
@@ -104,7 +107,7 @@ public static class LinuxDesktopRegistration
         "[Desktop Entry]\n" +
         "Type=Application\n" +
         "Name=ImageViewer\n" +
-        "Comment=Cross-platform image viewer for folders and ZIP archives\n" +
+        "Comment=Cross-platform image viewer for folders and archives (ZIP, 7z, RAR, TAR)\n" +
         BuildExecLine(exePath) + "\n" +
         "Icon=ImageViewer\n" +
         "Terminal=false\n" +

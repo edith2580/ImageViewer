@@ -1010,7 +1010,7 @@ public sealed partial class MainViewModel
     #region 파일 삭제 (Del)
 
     /// <summary>
-    /// 현재 이미지를 지울 수 있는지: 폴더에서 연 일반 이미지 파일만 (ZIP 내부 항목은 제외).
+    /// 현재 이미지를 지울 수 있는지: 폴더에서 연 일반 이미지 파일만 (압축 파일 안의 항목은 제외).
     /// </summary>
     internal static bool CanDeleteFile(IImageSource? source, ImageInfo? info) =>
         source is FolderImageSource &&
@@ -1096,7 +1096,7 @@ public sealed partial class MainViewModel
         var target = FindAdjacentSourcePath(info, direction);
         if (target is null)
         {
-            var kind = info.SourceType == ImageSourceType.Zip ? "ZIP 파일" : "폴더";
+            var kind = info.SourceType == ImageSourceType.Zip ? "압축 파일" : "폴더";
             ShowOsd(direction < 0 ? $"이전 {kind}이(가) 없습니다." : $"다음 {kind}이(가) 없습니다.");
             return;
         }
@@ -1120,7 +1120,7 @@ public sealed partial class MainViewModel
         {
             candidates = info.SourceType == ImageSourceType.File
                 ? Directory.EnumerateDirectories(parent).ToList()
-                : Directory.EnumerateFiles(parent).Where(ImageFormatHelper.IsZipFile).ToList();
+                : Directory.EnumerateFiles(parent).Where(ImageFormatHelper.IsArchiveFile).ToList();
         }
         catch (Exception)
         {

@@ -380,10 +380,10 @@
                                     <Panel Width="16" Height="16" />
                                 </MenuItem.Icon>
                             </MenuItem>
-                            <MenuItem x:Name="MenuOpenFile" Header="파일 / ZIP 열기(_O)..." InputGesture="Ctrl+O" Command="{Binding OpenFileCommand}" />
+                            <MenuItem x:Name="MenuOpenFile" Header="파일 / 압축 파일 열기(_O)..." InputGesture="Ctrl+O" Command="{Binding OpenFileCommand}" />
                             <Separator />
-                            <MenuItem Header="이전 폴더 / ZIP" InputGesture="OemOpenBrackets" Command="{Binding PreviousSourceCommand}" />
-                            <MenuItem Header="다음 폴더 / ZIP" InputGesture="OemCloseBrackets" Command="{Binding NextSourceCommand}" />
+                            <MenuItem Header="이전 폴더 / 압축 파일" InputGesture="OemOpenBrackets" Command="{Binding PreviousSourceCommand}" />
+                            <MenuItem Header="다음 폴더 / 압축 파일" InputGesture="OemCloseBrackets" Command="{Binding NextSourceCommand}" />
                             <Separator />
                             <MenuItem Header="이미지 목록(_L)" InputGesture="Enter" Command="{Binding ShowImageListCommand}" />
                             <Separator />

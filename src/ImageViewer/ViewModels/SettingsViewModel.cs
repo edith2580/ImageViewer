@@ -64,8 +64,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         : "Windows 탐색기 연동";
 
     public string ShellSectionDescription => OperatingSystem.IsLinux()
-        ? "이미지 · ZIP · 폴더의 '다른 프로그램으로 열기' 권장 목록과 앱 런처에 ImageViewer를 등록합니다. (~/.local/share/applications)"
-        : "폴더와 ZIP 파일의 우클릭 메뉴에 'ImageViewer에서 보기'를 추가합니다. Windows 11 에서는 '추가 옵션 표시'(Shift+F10) 메뉴에 나타납니다.";
+        ? "이미지 · 압축 파일 · 폴더의 '다른 프로그램으로 열기' 권장 목록과 앱 런처에 ImageViewer를 등록합니다. (~/.local/share/applications)"
+        : "폴더와 압축 파일의 우클릭 메뉴에 'ImageViewer에서 보기'를 추가합니다. Windows 11 에서는 '추가 옵션 표시'(Shift+F10) 메뉴에 나타납니다.";
 
     [ObservableProperty] private MouseWheelAction _mouseWheel;
     [ObservableProperty] private ViewerBackground _background;
@@ -133,7 +133,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         var prompt = OperatingSystem.IsLinux()
             ? "현재 사용자의 데스크톱 엔트리(~/.local/share/applications/ImageViewer.desktop)를 등록합니다.\n" +
               "파일 관리자의 '다른 프로그램으로 열기' 권장 목록과 앱 런처에 ImageViewer가 표시됩니다.\n\n계속하시겠습니까?"
-            : "폴더 및 ZIP 파일의 탐색기 우클릭 메뉴에 'ImageViewer에서 보기'를 추가합니다.\n" +
+            : "폴더 및 압축 파일의 탐색기 우클릭 메뉴에 'ImageViewer에서 보기'를 추가합니다.\n" +
               "(현재 사용자 레지스트리 HKCU\\Software\\Classes 에 등록)\n\n계속하시겠습니까?";
 
         if (!_dialogs.Confirm(prompt))

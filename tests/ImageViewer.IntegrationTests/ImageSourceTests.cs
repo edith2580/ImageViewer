@@ -94,7 +94,7 @@ public class ZipImageSourceTests
             ("__MACOSX/._page2.png", red),
             ("folder/", []));
 
-        using var source = new ZipImageSource(zipPath);
+        using var source = new ArchiveImageSource(zipPath);
         var images = await source.GetImagesAsync(CancellationToken.None);
 
         Assert.Equal(["chapter/한글 이미지.png", "page2.png", "page10.png"], images.Select(i => i.EntryPath));
@@ -112,7 +112,7 @@ public class ZipImageSourceTests
     {
         using var temp = new TempFolder();
         var zipPath = CreateZip(temp, "a.zip", ("a.png", TestImages.Png(12, 8)), ("b.png", TestImages.Png(20, 10)));
-        using var source = new ZipImageSource(zipPath);
+        using var source = new ArchiveImageSource(zipPath);
         var images = await source.GetImagesAsync(CancellationToken.None);
 
         // 동시에 여러 항목을 요청해도 안전해야 한다.
@@ -141,7 +141,7 @@ public class ZipImageSourceTests
     {
         using var temp = new TempFolder();
         var zipPath = CreateZip(temp, "big.zip", ("big.png", new byte[4096]));
-        using var source = new ZipImageSource(zipPath, maxEntryBytes: 1024);
+        using var source = new ArchiveImageSource(zipPath, maxEntryBytes: 1024);
         var images = await source.GetImagesAsync(CancellationToken.None);
         Assert.False(images[0].IsSupported);
         await Assert.ThrowsAsync<ImageSourceException>(() => source.OpenImageAsync(images[0], CancellationToken.None));
@@ -153,7 +153,7 @@ public class ZipImageSourceTests
         using var temp = new TempFolder();
         var path = temp.File("broken.zip");
         File.WriteAllBytes(path, [0x50, 0x4B, 0x03, 0x04, 1, 2, 3, 4, 5, 6, 7]);
-        using var source = new ZipImageSource(path);
+        using var source = new ArchiveImageSource(path);
         await Assert.ThrowsAsync<ImageSourceException>(() => source.GetImagesAsync(CancellationToken.None));
     }
 
@@ -162,7 +162,7 @@ public class ZipImageSourceTests
     {
         using var temp = new TempFolder();
         var zipPath = CreateZip(temp, "empty.zip");
-        using var source = new ZipImageSource(zipPath);
+        using var source = new ArchiveImageSource(zipPath);
         Assert.Empty(await source.GetImagesAsync(CancellationToken.None));
     }
 
@@ -171,7 +171,7 @@ public class ZipImageSourceTests
     {
         using var temp = new TempFolder();
         var zipPath = CreateZip(temp, "lock.zip", ("a.png", TestImages.Png()));
-        var source = new ZipImageSource(zipPath);
+        var source = new ArchiveImageSource(zipPath);
         await source.GetImagesAsync(CancellationToken.None);
         source.Dispose();
         Assert.False(source.IsArchiveOpen);
@@ -196,7 +196,7 @@ public class ZipImageSourceTests
             }
         }
 
-        var source = new ZipImageSource(path, maxEntryBytes: 1024L * 1024 * 1024);
+        var source = new ArchiveImageSource(path, maxEntryBytes: 1024L * 1024 * 1024);
         var info = (await source.GetImagesAsync(CancellationToken.None)).Single();
         var read = Task.Run(() => source.OpenImageAsync(info, CancellationToken.None));
         await Task.Delay(100);
@@ -217,7 +217,7 @@ public class ZipImageSourceTests
     {
         using var temp = new TempFolder();
         var zipPath = CreateZip(temp, "a.zip", ("a.png", TestImages.Png()));
-        var source = new ZipImageSource(zipPath);
+        var source = new ArchiveImageSource(zipPath);
         var info = (await source.GetImagesAsync(CancellationToken.None)).Single();
         source.Dispose();
         source.Dispose(); // 두 번 불러도 된다

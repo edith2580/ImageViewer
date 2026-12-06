@@ -9,7 +9,7 @@
 ;   (앱 설정 화면의 등록 기능과 같은 코드 · 같은 키를 쓰므로 등록 대상이 한곳에서 관리된다)
 ;     Directory\shell\ImageViewer                   폴더          "%1"
 ;     Directory\Background\shell\ImageViewer        폴더 빈 공간  "%V"
-;     SystemFileAssociations\.zip | .cbz\shell\...  ZIP / CBZ     "%1"
+;     SystemFileAssociations\.zip | .cbz | .7z | .cb7 | .rar | .cbr | .tar | .cbt\shell\...  압축 파일  "%1"
 ;     SystemFileAssociations\.jpg | .png | ...\shell\ImageViewer   지원하는 모든 이미지 확장자 "%1"
 ;   여러 항목을 선택했을 때는 메뉴를 보이지 않는다 (MultiSelectModel=Single).
 ; - 제거 시 위 키와 제거 정보, 설정 화면에서 등록한 Windows 기본 앱 후보(ProgID · Capabilities)를 삭제한다. 사용자 설정(%LOCALAPPDATA%\ImageViewer)은 남겨 둔다.
@@ -216,7 +216,7 @@ Section "Uninstall"
   SetShellVarContext current
 
   ; 등록한 모든 메뉴(이미지 확장자 포함)를 앱의 해제 기능으로 제거한다.
-  ; 실행 파일이 없거나 실패한 경우를 대비해 폴더 · ZIP 키는 아래에서 한 번 더 지운다.
+  ; 실행 파일이 없거나 실패한 경우를 대비해 폴더 · 압축 파일 키는 아래에서 한 번 더 지운다.
   IfFileExists "$INSTDIR\${APP_EXE}" 0 +2
     ExecWait '"$INSTDIR\${APP_EXE}" --unregister-shell'
 
@@ -224,6 +224,12 @@ Section "Uninstall"
   !insertmacro UnregisterVerb "Directory\Background"
   !insertmacro UnregisterVerb "SystemFileAssociations\.zip"
   !insertmacro UnregisterVerb "SystemFileAssociations\.cbz"
+  !insertmacro UnregisterVerb "SystemFileAssociations\.7z"
+  !insertmacro UnregisterVerb "SystemFileAssociations\.cb7"
+  !insertmacro UnregisterVerb "SystemFileAssociations\.rar"
+  !insertmacro UnregisterVerb "SystemFileAssociations\.cbr"
+  !insertmacro UnregisterVerb "SystemFileAssociations\.tar"
+  !insertmacro UnregisterVerb "SystemFileAssociations\.cbt"
   !insertmacro NotifyShell
 
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"

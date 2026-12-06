@@ -24,12 +24,12 @@ public static class DefaultAppRegistration
     public const string ArchiveProgId = "ImageViewer.Archive";
     public const string CapabilitiesPath = @"Software\ImageViewer\Capabilities";
 
-    /// <summary>기본 앱으로 고를 수 있는 확장자와 ProgID (이미지 + ZIP / CBZ).</summary>
+    /// <summary>기본 앱으로 고를 수 있는 확장자와 ProgID (이미지 + 압축 파일: ZIP · CBZ · 7z · CB7 · RAR · CBR · TAR · CBT).</summary>
     public static IReadOnlyList<(string Extension, string ProgId)> Associations { get; } =
         ImageFormatHelper.SupportedExtensions
             .Order(StringComparer.OrdinalIgnoreCase)
             .Select(e => (e.ToLowerInvariant(), ImageProgId))
-            .Concat([(".zip", ArchiveProgId), (".cbz", ArchiveProgId)])
+            .Concat(ImageFormatHelper.ArchiveExtensions.Select(e => (e, ArchiveProgId)))
             .ToList();
 
     /// <param name="root">보통 <see cref="Registry.CurrentUser"/>.</param>
@@ -38,7 +38,7 @@ public static class DefaultAppRegistration
     {
         var classes = softwarePath + @"\Classes\";
         WriteProgId(root, classes + ImageProgId, "ImageViewer 이미지", exePath);
-        WriteProgId(root, classes + ArchiveProgId, "ImageViewer 이미지 묶음 (ZIP)", exePath);
+        WriteProgId(root, classes + ArchiveProgId, "ImageViewer 이미지 묶음 (압축 파일)", exePath);
 
         foreach (var (ext, progId) in Associations)
         {
@@ -49,7 +49,7 @@ public static class DefaultAppRegistration
         using (var caps = root.CreateSubKey(Rebase(softwarePath, CapabilitiesPath), writable: true))
         {
             caps.SetValue("ApplicationName", AppName);
-            caps.SetValue("ApplicationDescription", "폴더 · ZIP 이미지 뷰어");
+            caps.SetValue("ApplicationDescription", "폴더 · 압축 파일 이미지 뷰어");
             caps.SetValue("ApplicationIcon", $"\"{exePath}\",0");
             using var files = caps.CreateSubKey("FileAssociations", writable: true);
             foreach (var (ext, progId) in Associations)

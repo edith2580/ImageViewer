@@ -23,4 +23,9 @@
     <ProjectReference Include="..\..\src\ImageViewer\ImageViewer.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 코드로 만들 수 없는 압축 형식(7z 등)의 테스트용 파일 -->
+    <None Include="TestData\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

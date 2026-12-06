@@ -27,10 +27,10 @@ public sealed class ImageSourceFactory(SettingsService settingsService) : IImage
             throw new ImageSourceException("경로를 찾을 수 없습니다.");
         }
 
-        if (ImageFormatHelper.IsZipFile(path))
+        if (ImageFormatHelper.IsArchiveFile(path))
         {
             var maxBytes = (long)settingsService.Current.Limits.MaxZipEntryMegabytes * 1024 * 1024;
-            return new ImageSourceOpenResult(new ZipImageSource(path, maxBytes), null);
+            return new ImageSourceOpenResult(new ArchiveImageSource(path, maxBytes), null);
         }
 
         if (ImageFormatHelper.IsSupportedExtension(path))
@@ -40,6 +40,6 @@ public sealed class ImageSourceFactory(SettingsService settingsService) : IImage
             return new ImageSourceOpenResult(new FolderImageSource(folder), Path.GetFileName(path));
         }
 
-        throw new ImageSourceException("지원하지 않는 파일 형식입니다. 폴더, ZIP 또는 이미지 파일을 열어 주세요.");
+        throw new ImageSourceException("지원하지 않는 파일 형식입니다. 폴더, 압축 파일(ZIP · 7z · RAR · TAR) 또는 이미지 파일을 열어 주세요.");
     }
 }

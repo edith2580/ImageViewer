@@ -82,10 +82,18 @@ public static class ImageFormatHelper
         return !string.IsNullOrEmpty(ext) && SupportedExtensions.Contains(ext);
     }
 
-    public static bool IsZipFile(string? path) =>
-        !string.IsNullOrEmpty(path) &&
-        (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
-         path.EndsWith(".cbz", StringComparison.OrdinalIgnoreCase));
+    /// <summary>
+    /// 열 수 있는 압축 파일 확장자 (만화책 형식 CBZ · CB7 · CBR · CBT 포함).
+    /// 실제 형식은 확장자가 아니라 파일 내용으로 판별한다 (SharpCompress).
+    /// </summary>
+    public static IReadOnlyList<string> ArchiveExtensions { get; } =
+        [".zip", ".cbz", ".7z", ".cb7", ".rar", ".cbr", ".tar", ".cbt"];
+
+    private static readonly HashSet<string> ArchiveExtensionSet = new(ArchiveExtensions, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>압축 파일(ZIP · 7z · RAR · TAR 와 만화책 형식)로 여는 경로인지.</summary>
+    public static bool IsArchiveFile(string? path) =>
+        !string.IsNullOrEmpty(path) && ArchiveExtensionSet.Contains(Path.GetExtension(path));
 
     /// <summary>
     /// 텍스트(XML/SVG/MSL), PostScript, PDF 로 보이는 헤더를 감지한다.

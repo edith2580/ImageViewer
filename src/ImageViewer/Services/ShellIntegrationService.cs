@@ -13,7 +13,7 @@ namespace ImageViewer.Services;
 ///
 /// - 폴더:            Directory\shell\ImageViewer                    ("%1")
 /// - 폴더 빈 공간:    Directory\Background\shell\ImageViewer         ("%V")
-/// - ZIP/CBZ 파일:    SystemFileAssociations\.zip\shell\ImageViewer  ("%1")
+/// - 압축 파일:      SystemFileAssociations\.zip\shell\ImageViewer  ("%1") — ZIP · CBZ · 7z · CB7 · RAR · CBR · TAR · CBT
 /// - 이미지 파일:     SystemFileAssociations\.jpg\shell\ImageViewer  ("%1") — 지원하는 모든 확장자
 ///                    (이미지 파일을 열면 그 폴더를 열고 해당 이미지를 선택한다)
 ///
@@ -53,9 +53,13 @@ public sealed class ShellIntegrationService
         {
             (Classes + @"Directory\shell\" + VerbName, false),
             (Classes + @"Directory\Background\shell\" + VerbName, true),
-            (Classes + @"SystemFileAssociations\.zip\shell\" + VerbName, false),
-            (Classes + @"SystemFileAssociations\.cbz\shell\" + VerbName, false),
         };
+
+        // 압축 파일 (ZIP · CBZ · 7z · CB7 · RAR · CBR · TAR · CBT)
+        foreach (var ext in ImageFormatHelper.ArchiveExtensions)
+        {
+            keys.Add((Classes + @"SystemFileAssociations\" + ext + @"\shell\" + VerbName, false));
+        }
 
         foreach (var ext in ImageFormatHelper.SupportedExtensions.Order(StringComparer.OrdinalIgnoreCase))
         {

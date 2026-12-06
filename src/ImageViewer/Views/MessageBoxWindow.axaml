@@ -7,6 +7,13 @@
         CanResize="False"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False">
+    <Window.Styles>
+        <!-- 키보드로 고른 버튼(Enter 로 눌릴 버튼)을 분명하게 보여 준다 -->
+        <Style Selector="Button:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+            <Setter Property="BorderThickness" Value="2" />
+        </Style>
+    </Window.Styles>
     <StackPanel Margin="20,16">
         <TextBlock x:Name="MessageText"
                    TextWrapping="Wrap"

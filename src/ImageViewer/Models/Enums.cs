@@ -51,6 +51,8 @@ public enum MouseWheelAction
 public enum ImageSourceType
 {
     File,
+
+    /// <summary>압축 파일 안의 항목 (ZIP · CBZ · 7z · CB7 · RAR · CBR · TAR · CBT). 이름은 예전 호환을 위해 유지한다.</summary>
     Zip,
 }
 

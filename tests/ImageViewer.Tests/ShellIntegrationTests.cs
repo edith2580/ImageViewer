@@ -15,12 +15,19 @@ public class ShellIntegrationTests
         Assert.Contains(@"Software\Classes\SystemFileAssociations\.zip\shell\ImageViewer", keys);
         Assert.Contains(@"Software\Classes\SystemFileAssociations\.cbz\shell\ImageViewer", keys);
 
+        // 압축 파일: ZIP · CBZ · 7z · CB7 · RAR · CBR · TAR · CBT
+        foreach (var ext in new[] { ".zip", ".cbz", ".7z", ".cb7", ".rar", ".cbr", ".tar", ".cbt" })
+        {
+            Assert.Contains($@"Software\Classes\SystemFileAssociations\{ext}\shell\ImageViewer", keys);
+        }
+
         foreach (var ext in ImageFormatHelper.SupportedExtensions)
         {
             Assert.Contains($@"Software\Classes\SystemFileAssociations\{ext.ToLowerInvariant()}\shell\ImageViewer", keys);
         }
 
-        Assert.Equal(4 + ImageFormatHelper.SupportedExtensions.Count, keys.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(2 + ImageFormatHelper.ArchiveExtensions.Count + ImageFormatHelper.SupportedExtensions.Count,
+            keys.Distinct(StringComparer.OrdinalIgnoreCase).Count());
     }
 
     [Fact]

@@ -35,7 +35,7 @@ public sealed class AboutInfo
         {
             ProductName = app.GetCustomAttribute<AssemblyProductAttribute>()?.Product ?? "ImageViewer",
             Version = VersionOf(app),
-            Description = "폴더 · ZIP 이미지 뷰어",
+            Description = "폴더 · 압축 파일 이미지 뷰어",
             Libraries =
             [
                 new("Magick.NET (Q8, OpenMP x64)", VersionOf(typeof(MagickImage).Assembly),
@@ -45,7 +45,7 @@ public sealed class AboutInfo
                 new("SkiaSharp", $"{VersionOf(typeof(SKCodec).Assembly)} (Skia {SkiaSharpVersion.Native.ToString(2)})",
                     "GIF · WebP 애니메이션 디코딩", "MIT", "https://github.com/mono/SkiaSharp"),
                 new("SharpCompress", VersionOf(typeof(IArchive).Assembly),
-                    "ZIP · CBZ 압축 파일 읽기", "MIT", "https://github.com/adamhathcock/sharpcompress"),
+                    "압축 파일 읽기 (ZIP · 7z · RAR · TAR)", "MIT", "https://github.com/adamhathcock/sharpcompress"),
             ],
             Runtime = $"{RuntimeInformation.FrameworkDescription} ({RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()})",
             OperatingSystem = RuntimeInformation.OSDescription,
