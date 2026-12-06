@@ -92,6 +92,11 @@ public partial class App : Application
 
             // 새 버전 자동 확인 (하루 한 번, 시작 뒤 잠시 기다렸다가)
             _ = _services.GetRequiredService<UpdateViewModel>().AutoCheckAsync(TimeSpan.FromSeconds(5));
+
+            // 이 실행 파일로 등록해 둔 탐색기 메뉴 · 기본 앱 후보가 예전 것이면(예: 7z · RAR 이 빠짐) 새 형식을 추가로 등록한다.
+            // 이미 등록에 동의한 경우만 대상이고, 현재 사용자(HKCU) 범위라 관리자 권한이 필요 없다.
+            var shell = _services.GetRequiredService<ShellIntegrationService>();
+            _ = Task.Run(() => shell.RefreshOutdatedRegistrations());
         }
 
         base.OnFrameworkInitializationCompleted();

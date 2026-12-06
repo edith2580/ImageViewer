@@ -52,17 +52,29 @@ public static class LinuxDesktopRegistration
     public static string GetIconFilePath(string? dataHome = null) =>
         Path.Combine(dataHome ?? GetDataHome(), "icons", "hicolor", "256x256", "apps", IconFileName);
 
-    public static bool IsRegistered(string? exePath = null, string? dataHome = null)
+    public static bool IsRegistered(string? exePath = null, string? dataHome = null) =>
+        GetState(exePath, dataHome) == RegistrationState.Current;
+
+    /// <summary>
+    /// 데스크톱 엔트리 등록 상태. 이 실행 파일을 가리키지 않으면 미등록,
+    /// 내용이 지금 버전이 쓰는 것과 같으면 최신, 다르면(예: 새로 지원하게 된 압축 형식의 MIME 타입이 빠짐) 예전 등록이다.
+    /// </summary>
+    public static RegistrationState GetState(string? exePath = null, string? dataHome = null)
     {
         var desktopPath = GetDesktopFilePath(dataHome);
         if (!File.Exists(desktopPath))
         {
-            return false;
+            return RegistrationState.None;
         }
 
         var targetExe = exePath ?? GetExecutablePath();
         var content = File.ReadAllText(desktopPath);
-        return content.Contains(BuildExecLine(targetExe), StringComparison.Ordinal);
+        if (!content.Contains(BuildExecLine(targetExe), StringComparison.Ordinal))
+        {
+            return RegistrationState.None;
+        }
+
+        return content == BuildDesktopEntry(targetExe) ? RegistrationState.Current : RegistrationState.Outdated;
     }
 
     public static void Register(string? exePath = null, string? dataHome = null)

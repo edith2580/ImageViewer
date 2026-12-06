@@ -100,6 +100,40 @@ public static class DefaultAppRegistration
                value.Contains(exePath, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// 기본 앱 후보 등록 상태. 이 실행 파일로 등록되어 있지 않으면 미등록,
+    /// 모든 형식(이미지 · 압축 파일)이 "연결 프로그램" 목록과 기본 앱 설정에 들어 있으면 최신, 일부가 빠졌으면 예전 등록이다.
+    /// </summary>
+    public static RegistrationState GetState(RegistryKey root, string exePath, string softwarePath = "Software")
+    {
+        if (!IsRegistered(root, exePath, softwarePath))
+        {
+            return RegistrationState.None;
+        }
+
+        var classes = softwarePath + @"\Classes\";
+        using (var archiveCommand = root.OpenSubKey(classes + ArchiveProgId + @"\shell\open\command"))
+        {
+            if (!string.Equals(archiveCommand?.GetValue(null) as string, OpenCommand(exePath), StringComparison.OrdinalIgnoreCase))
+            {
+                return RegistrationState.Outdated;
+            }
+        }
+
+        using var files = root.OpenSubKey(Rebase(softwarePath, CapabilitiesPath) + @"\FileAssociations");
+        foreach (var (ext, progId) in Associations)
+        {
+            using var openWith = root.OpenSubKey(classes + ext + @"\OpenWithProgids");
+            if (openWith?.GetValueNames().Contains(progId, StringComparer.OrdinalIgnoreCase) != true ||
+                files?.GetValue(ext) as string != progId)
+            {
+                return RegistrationState.Outdated;
+            }
+        }
+
+        return RegistrationState.Current;
+    }
+
     internal static string OpenCommand(string exePath) => $"\"{exePath}\" \"%1\"";
 
     private static void WriteProgId(RegistryKey root, string path, string friendlyName, string exePath)
