@@ -54,6 +54,66 @@ public class ArchiveSourceTests
 
         // 솔리드 압축은 푼 이미지를 캐시해 썸네일 · 미리 읽기가 다시 풀지 않게 한다.
         Assert.Equal(5, source.CachedEntries);
+
+        // 7z 블록은 한 번만 푼다 (항목마다 처음부터 다시 풀지 않는다).
+        Assert.Equal((true, 1), source.SevenZipBlocks);
+    }
+
+    [Fact]
+    public async Task Seven_zip_block_is_read_forward_once_and_restarted_only_for_evicted_entries()
+    {
+        // 캐시를 1 바이트로 두어 지나간 항목이 남지 않게 한다.
+        using var source = new ArchiveImageSource(SevenZipFixture, solidCacheBytes: 1);
+        var images = await source.GetImagesAsync(CancellationToken.None);
+
+        // 블록 안의 순서대로 앞으로 읽으면 블록을 한 번만 연다.
+        foreach (var key in new[] { "01.png", "02.png", "sub/03.png", "10.png", "한글 이미지.png" })
+        {
+            var image = images.Single(i => i.EntryPath == key);
+            await using var stream = await source.OpenImageAsync(image, CancellationToken.None);
+            Assert.Equal(ExpectedWidths[key], DecodeWidth(stream, image.Name));
+        }
+
+        Assert.Equal((true, 1), source.SevenZipBlocks);
+
+        // 이미 지나갔고 캐시에도 없는 항목만 블록을 처음부터 다시 연다.
+        await using (var again = await source.OpenImageAsync(images.Single(i => i.EntryPath == "02.png"), CancellationToken.None))
+        {
+            Assert.Equal(12u, DecodeWidth(again, "02.png"));
+        }
+
+        Assert.Equal((true, 2), source.SevenZipBlocks);
+    }
+
+    [Fact]
+    public async Task Zip_entries_are_inflated_once_and_served_from_the_cache()
+    {
+        using var temp = new TempFolder();
+        var path = temp.File("book.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            foreach (var (name, width) in new[] { ("a.png", 31u), ("b.png", 32u) })
+            {
+                using var s = zip.CreateEntry(name).Open();
+                s.Write(TestImages.Png(width, 5));
+            }
+        }
+
+        using var source = new ArchiveImageSource(path);
+        var images = await source.GetImagesAsync(CancellationToken.None);
+        Assert.Equal((ArchiveType.Zip, false), source.ArchiveKind);
+
+        for (var round = 0; round < 2; round++)
+        {
+            foreach (var image in images)
+            {
+                await using var stream = await source.OpenImageAsync(image, CancellationToken.None);
+                Assert.Equal(image.Name == "a.png" ? 31u : 32u, DecodeWidth(stream, image.Name));
+            }
+        }
+
+        Assert.Equal(2, source.CachedEntries);
+        Assert.Equal((false, 0), source.SevenZipBlocks);
     }
 
     [Fact]

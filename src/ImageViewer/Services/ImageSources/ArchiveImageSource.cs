@@ -34,6 +34,12 @@ public sealed class ArchiveImageSource : IImageSource
     /// <summary>솔리드 압축에서 지나간 이미지를 보관하는 캐시 크기 (압축된 이미지 파일 바이트 기준).</summary>
     internal const long SolidCacheBytes = 256L * 1024 * 1024;
 
+    /// <summary>
+    /// 솔리드가 아닌 압축 파일(ZIP · TAR 등)에서 푼 이미지 파일을 보관하는 캐시 크기.
+    /// 같은 이미지를 썸네일 · 미리 읽기 · 화면 표시 · 원본 다시 읽기로 여러 번 여는데, 매번 압축을 풀지 않게 한다.
+    /// </summary>
+    internal const long ArchiveCacheBytes = 128L * 1024 * 1024;
+
     private readonly string _archivePath;
     private readonly long _maxEntryBytes;
     private readonly long _solidCacheBytes;
@@ -50,6 +56,9 @@ public sealed class ArchiveImageSource : IImageSource
 
     /// <summary>항목을 하나씩 열 수 없는 솔리드 압축(솔리드 RAR)에서 쓰는 순차 리더.</summary>
     private SolidReader? _solid;
+
+    /// <summary>솔리드 7z 블록을 한 번만 풀며 읽는 리더 (7z 가 아니거나 SharpCompress 구조를 읽을 수 없으면 null).</summary>
+    private SevenZipBlockReader? _sevenZip;
     private volatile bool _disposed;
 
     static ArchiveImageSource()
@@ -74,6 +83,9 @@ public sealed class ArchiveImageSource : IImageSource
 
     /// <summary>테스트용: 솔리드 압축을 처음부터 다시 읽은 횟수.</summary>
     internal int SolidRestarts => _solid?.Restarts ?? 0;
+
+    /// <summary>테스트용: 7z 블록 리더를 쓰는지, 블록을 처음부터 다시 푼 횟수.</summary>
+    internal (bool Active, int Restarts) SevenZipBlocks => (_sevenZip is not null, _sevenZip?.BlockRestarts ?? 0);
 
     public async Task<IReadOnlyList<ImageInfo>> GetImagesAsync(CancellationToken cancellationToken)
     {
@@ -228,9 +240,13 @@ public sealed class ArchiveImageSource : IImageSource
                 },
             };
             _archive = ArchiveFactory.Open(_fileStream, options);
+            _cache = new EntryCache(_archive.IsSolid ? _solidCacheBytes : Math.Min(_solidCacheBytes, ArchiveCacheBytes));
             if (_archive.IsSolid)
             {
-                _cache = new EntryCache(_solidCacheBytes);
+                _sevenZip = SevenZipBlockReader.TryCreate(
+                    _archive,
+                    _fileStream,
+                    e => string.IsNullOrEmpty(e.Key) ? null : NormalizeKey(e.Key));
             }
         }
         catch (UnauthorizedAccessException ex)
@@ -264,6 +280,13 @@ public sealed class ArchiveImageSource : IImageSource
 
         using var linked = LinkWithDispose(cancellationToken);
         var ct = linked.Token;
+
+        // 이미 푼 이미지는 잠금을 기다리지 않고 바로 돌려준다 (썸네일을 만드는 중에도 지금 볼 이미지가 기다리지 않게).
+        if (_cache?.TryGet(image.EntryPath) is { } hit)
+        {
+            return new MemoryStream(hit, writable: false);
+        }
+
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -284,7 +307,24 @@ public sealed class ArchiveImageSource : IImageSource
                 {
                     if (_cache is { } cache)
                     {
-                        return new MemoryStream(ReadSolid(image.EntryPath, entry, cache, ct), writable: false);
+                        if (_archive!.IsSolid)
+                        {
+                            return new MemoryStream(ReadSolid(image.EntryPath, entry, cache, ct), writable: false);
+                        }
+
+                        if (cache.TryGet(image.EntryPath) is { } cached)
+                        {
+                            return new MemoryStream(cached, writable: false);
+                        }
+
+                        // 캐시에 들어갈 크기면 풀어서 담는다 (아주 큰 항목은 아래처럼 담지 않고 바로 돌려준다).
+                        if (entry.Size <= cache.Capacity)
+                        {
+                            using var compressed = entry.OpenEntryStream();
+                            var data = ReadAll(compressed, entry.Size, _maxEntryBytes, ct);
+                            cache.Add(image.EntryPath, data);
+                            return new MemoryStream(data, writable: false);
+                        }
                     }
 
                     using var source = entry.OpenEntryStream();
@@ -318,7 +358,8 @@ public sealed class ArchiveImageSource : IImageSource
     }
 
     /// <summary>
-    /// 솔리드 압축의 항목을 읽는다: 캐시 → 항목 직접 열기(7z) → 순차 리더(솔리드 RAR 처럼 직접 열 수 없는 형식).
+    /// 솔리드 압축의 항목을 읽는다: 캐시 → 7z 블록 리더(블록을 한 번만 풀며 지나가는 이미지를 캐시)
+    /// → 항목 직접 열기 → 순차 리더(솔리드 RAR 처럼 직접 열 수 없는 형식).
     /// 직접 열기가 지원되지 않으면 그 압축 파일은 이후 계속 순차 리더로 읽는다.
     /// </summary>
     private byte[] ReadSolid(string key, IArchiveEntry entry, EntryCache cache, CancellationToken ct)
@@ -326,6 +367,20 @@ public sealed class ArchiveImageSource : IImageSource
         if (cache.TryGet(key) is { } cached)
         {
             return cached;
+        }
+
+        if (_sevenZip is { } sevenZip && sevenZip.Contains(key))
+        {
+            try
+            {
+                return sevenZip.Read(key, IsWantedImage, cache, (stream, size) => ReadAll(stream, size, _maxEntryBytes, ct), ct);
+            }
+            catch (Exception ex) when (ex is System.Reflection.TargetInvocationException or InvalidCastException or MemberAccessException or NullReferenceException)
+            {
+                // SharpCompress 내부 구조가 예상과 다르면 블록 리더를 끄고 항목 단위로 읽는다.
+                _sevenZip.Dispose();
+                _sevenZip = null;
+            }
         }
 
         if (_solid is null)
@@ -345,6 +400,11 @@ public sealed class ArchiveImageSource : IImageSource
 
         return _solid.Read(key, _entries!, _maxEntryBytes, ct);
     }
+
+    /// <summary>목록에 있고 읽을 수 있는 이미지 항목인지 (블록을 지나가며 캐시에 담을 대상).</summary>
+    private bool IsWantedImage(string key) =>
+        _entries is not null && _entries.TryGetValue(key, out var entry) &&
+        !entry.IsEncrypted && entry.Size <= _maxEntryBytes;
 
     /// <summary>헤더에 적힌 크기로 정하는 메모리 스트림 초기 크기 (최대 <see cref="MaxInitialCapacity"/>).</summary>
     internal static int InitialCapacity(long declaredSize, long maxEntryBytes) =>
@@ -380,6 +440,8 @@ public sealed class ArchiveImageSource : IImageSource
     {
         _solid?.Dispose();
         _solid = null;
+        _sevenZip?.Dispose();
+        _sevenZip = null;
         _cache?.Clear();
         _cache = null;
         _archive?.Dispose();
@@ -492,51 +554,85 @@ public sealed class ArchiveImageSource : IImageSource
         }
     }
 
-    /// <summary>푼 이미지 파일(압축된 이미지 바이트)의 크기 제한 LRU 캐시. 잠금 안에서만 쓴다.</summary>
+    /// <summary>
+    /// 푼 이미지 파일(압축된 이미지 바이트)의 크기 제한 LRU 캐시.
+    /// 읽기(<see cref="TryGet"/>)는 압축 파일 잠금 밖에서도 하므로 자체 잠금으로 보호한다. 담긴 배열은 바꾸지 않는다.
+    /// </summary>
     internal sealed class EntryCache(long capacityBytes)
     {
+        private readonly Lock _lock = new();
         private readonly Dictionary<string, LinkedListNode<(string Key, byte[] Data)>> _items = new(StringComparer.Ordinal);
         private readonly LinkedList<(string Key, byte[] Data)> _lru = new();
+        private long _bytes;
 
-        public long Bytes { get; private set; }
+        public long Capacity => capacityBytes;
 
-        public int Count => _items.Count;
+        public long Bytes
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _bytes;
+                }
+            }
+        }
+
+        public int Count
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _items.Count;
+                }
+            }
+        }
 
         public byte[]? TryGet(string key)
         {
-            if (!_items.TryGetValue(key, out var node))
+            lock (_lock)
             {
-                return null;
-            }
+                if (!_items.TryGetValue(key, out var node))
+                {
+                    return null;
+                }
 
-            _lru.Remove(node);
-            _lru.AddFirst(node);
-            return node.Value.Data;
+                _lru.Remove(node);
+                _lru.AddFirst(node);
+                return node.Value.Data;
+            }
         }
 
         /// <summary>담는다. 혼자서 용량을 넘는 항목은 담지 않고, 넘치면 가장 오래 쓰지 않은 항목부터 버린다.</summary>
         public void Add(string key, byte[] data)
         {
-            if (_items.ContainsKey(key) || data.LongLength > capacityBytes)
+            lock (_lock)
             {
-                return;
-            }
+                if (_items.ContainsKey(key) || data.LongLength > capacityBytes)
+                {
+                    return;
+                }
 
-            _items[key] = _lru.AddFirst((key, data));
-            Bytes += data.LongLength;
-            while (Bytes > capacityBytes && _lru.Last is { } oldest)
-            {
-                _lru.RemoveLast();
-                _items.Remove(oldest.Value.Key);
-                Bytes -= oldest.Value.Data.LongLength;
+                _items[key] = _lru.AddFirst((key, data));
+                _bytes += data.LongLength;
+                while (_bytes > capacityBytes && _lru.Last is { } oldest)
+                {
+                    _lru.RemoveLast();
+                    _items.Remove(oldest.Value.Key);
+                    _bytes -= oldest.Value.Data.LongLength;
+                }
             }
         }
 
         public void Clear()
         {
-            _items.Clear();
-            _lru.Clear();
-            Bytes = 0;
+            lock (_lock)
+            {
+                _items.Clear();
+                _lru.Clear();
+                _bytes = 0;
+            }
         }
     }
 
@@ -544,6 +640,8 @@ public sealed class ArchiveImageSource : IImageSource
     internal void UseSequentialReaderForTests()
     {
         EnsureOpen();
+        _sevenZip?.Dispose();
+        _sevenZip = null;
         _cache ??= new EntryCache(_solidCacheBytes);
         _solid ??= new SolidReader(_archive!, _cache);
     }
