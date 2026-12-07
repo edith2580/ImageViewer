@@ -56,6 +56,7 @@ public partial class MainWindow : Window
     private bool _barHover;
     private bool _openingTopMenu;
     private MenuItem? _pendingTopMenu;
+    private readonly KeyUpActionGate<DeferredDialogAction> _pendingKeyUpAction = new();
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -156,6 +157,8 @@ public partial class MainWindow : Window
         Viewport.SizeChanged += (_, _) => UpdateViewport();
 
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, OnPreviewKeyUp, RoutingStrategies.Tunnel);
+        Deactivated += (_, _) => _pendingKeyUpAction.Reset();
         AddHandler(PointerEnteredEvent, OnWindowPointerMoved, RoutingStrategies.Tunnel);
         AddHandler(PointerMovedEvent, OnWindowPointerMoved, RoutingStrategies.Tunnel);
         PointerExited += OnWindowPointerExited;
@@ -795,29 +798,46 @@ public partial class MainWindow : Window
 
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        // 팝업 다이얼로그가 열려 있으면 메인 창 단축키(특히 Esc 종료)를 실행하지 않고,
+        // 팝업 다이얼로그가 열려 있으면 메인 창 단축키(특히 Esc 종료 · Enter 목록 열기)를 실행하지 않고,
         // 포커스가 메인 창에 남아 있는 환경(Linux 등)에서도 Esc 로 열린 다이얼로그를 닫는다.
         if (OwnedWindows.LastOrDefault(w => w.IsVisible) is { } activeDialog)
         {
+            _pendingKeyUpAction.Reset();
             if (KeyboardHelper.IsCloseDialogKey(e.Key, e.KeyModifiers))
             {
                 activeDialog.Close();
-                e.Handled = true;
             }
 
+            e.Handled = true;
             return;
         }
 
         if (TryHandleTopMenuKeyDown(e))
         {
+            _pendingKeyUpAction.Reset();
             return;
         }
 
         if (KeyboardHelper.IsInputControlFocused(this) ||
             FocusManager?.GetFocusedElement() is MenuItem)
         {
+            _pendingKeyUpAction.Reset();
             return;
         }
+
+        // 모달 대화 상자를 여는 단축키(Enter 이미지 목록 · Del 삭제 확인 · Ctrl+O 열기 등)는
+        // KeyDown 에서 예약하고 KeyUp 에서 실행한다. Wayland(Avalonia.Wayland)에서 KeyDown 도중
+        // ShowDialog 로 부모 창이 비활성화되면 키 반복 타이머가 멈추지 않아 창이 무한 반복으로
+        // 열렸다 닫히는 현상(Avalonia #22060, #22317)을 방지한다.
+        var deferred = KeyboardHelper.GetDeferredDialogAction(e.Key, e.KeyModifiers);
+        if (deferred != DeferredDialogAction.None)
+        {
+            _pendingKeyUpAction.Arm(e.Key, deferred);
+            e.Handled = true;
+            return;
+        }
+
+        _pendingKeyUpAction.CancelIfOtherKey(e.Key);
 
         var action = KeyboardHelper.GetAction(e.Key, e.KeyModifiers);
         if (action == ShortcutAction.None)
@@ -885,9 +905,6 @@ public partial class MainWindow : Window
             case ShortcutAction.Last:
                 _vm.LastCommand.Execute(null);
                 break;
-            case ShortcutAction.OpenImageList:
-                Dispatcher.UIThread.Post(() => _vm.ShowImageListCommand.Execute(null));
-                break;
             case ShortcutAction.ModeOriginal:
                 _vm.SetDisplayModeCommand.Execute(DisplayMode.Original);
                 break;
@@ -918,18 +935,56 @@ public partial class MainWindow : Window
             case ShortcutAction.ToggleSlideShow:
                 _vm.ToggleSlideShowCommand.Execute(null);
                 break;
-            case ShortcutAction.DeleteFile:
-                // 키 이벤트 처리가 끝난 뒤 확인 대화 상자를 연다 (Enter 로 이미지 목록을 여는 것과 같은 방식).
-                Dispatcher.UIThread.Post(() => _vm.DeleteCurrentFileCommand.Execute(null));
-                break;
             case ShortcutAction.Minimize:
                 WindowState = WindowState.Minimized;
                 break;
-            case ShortcutAction.OpenSettings:
-                Dispatcher.UIThread.Post(() => _vm.ShowSettingsCommand.Execute(null));
-                break;
             default:
                 e.Handled = false;
+                break;
+        }
+    }
+
+    private void OnPreviewKeyUp(object? sender, KeyEventArgs e)
+    {
+        if (OwnedWindows.Any(w => w.IsVisible))
+        {
+            _pendingKeyUpAction.Reset();
+            e.Handled = true;
+            return;
+        }
+
+        if (!_pendingKeyUpAction.TryConsume(e.Key, out var deferred))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        Dispatcher.UIThread.Post(() => ExecuteDeferredDialogAction(deferred));
+    }
+
+    private void ExecuteDeferredDialogAction(DeferredDialogAction action)
+    {
+        if (OwnedWindows.Any(w => w.IsVisible))
+        {
+            return;
+        }
+
+        switch (action)
+        {
+            case DeferredDialogAction.OpenImageList:
+                _vm.ShowImageListCommand.Execute(null);
+                break;
+            case DeferredDialogAction.DeleteFile:
+                _vm.DeleteCurrentFileCommand.Execute(null);
+                break;
+            case DeferredDialogAction.OpenSettings:
+                _vm.ShowSettingsCommand.Execute(null);
+                break;
+            case DeferredDialogAction.OpenFile:
+                _vm.OpenFileCommand.Execute(null);
+                break;
+            case DeferredDialogAction.OpenFolder:
+                _vm.OpenFolderCommand.Execute(null);
                 break;
         }
     }

@@ -25,10 +25,21 @@ internal enum DialogKeyAction
 
 public partial class MessageBoxWindow : Window
 {
+    private enum DialogKeyUpAction
+    {
+        None,
+        Activate,
+        Close,
+    }
+
+    private readonly KeyUpActionGate<DialogKeyUpAction> _pendingKeyUpAction = new();
+
     public MessageBoxWindow()
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, OnPreviewKeyUp, RoutingStrategies.Tunnel);
+        Deactivated += (_, _) => _pendingKeyUpAction.Reset();
         Opened += (_, _) =>
         {
             Activate();
@@ -42,41 +53,59 @@ public partial class MessageBoxWindow : Window
 
     /// <summary>
     /// 키보드: ← / → 로 "예" / "아니오" 를 고르고(↑ / ↓ 는 서로 바꾸기) Enter · Space 로 포커스가 있는 버튼을 누른다.
-    /// Esc 는 "아니오"(닫기). 기본 버튼(IsDefault)에 맡기면 포커스와 관계없이 Enter 가 항상 "예" 가 된다.
+    /// Esc 는 "아니오"(닫기). 닫는 키는 KeyUp 에서 실행해 Wayland 에서 키 반복이 부모 창으로 새는 것을 방지한다.
     /// </summary>
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
         if (KeyboardHelper.IsCloseDialogKey(e.Key, e.KeyModifiers))
         {
-            Close(false);
+            _pendingKeyUpAction.Arm(e.Key, DialogKeyUpAction.Close);
             e.Handled = true;
             return;
         }
 
         if (e.KeyModifiers != KeyModifiers.None)
         {
+            _pendingKeyUpAction.CancelIfOtherKey(e.Key);
             return;
         }
 
         switch (GetKeyAction(e.Key))
         {
             case DialogKeyAction.FocusPrimary:
+                _pendingKeyUpAction.CancelIfOtherKey(e.Key);
                 PrimaryButton.Focus(NavigationMethod.Directional);
                 e.Handled = true;
                 break;
             case DialogKeyAction.FocusSecondary when IsYesNo:
+                _pendingKeyUpAction.CancelIfOtherKey(e.Key);
                 SecondaryButton.Focus(NavigationMethod.Directional);
                 e.Handled = true;
                 break;
             case DialogKeyAction.Toggle when IsYesNo:
+                _pendingKeyUpAction.CancelIfOtherKey(e.Key);
                 (SecondaryButton.IsFocused ? PrimaryButton : SecondaryButton).Focus(NavigationMethod.Directional);
                 e.Handled = true;
                 break;
             case DialogKeyAction.Activate:
-                Close(!(IsYesNo && SecondaryButton.IsFocused));
+                _pendingKeyUpAction.Arm(e.Key, DialogKeyUpAction.Activate);
                 e.Handled = true;
                 break;
+            default:
+                _pendingKeyUpAction.CancelIfOtherKey(e.Key);
+                break;
         }
+    }
+
+    private void OnPreviewKeyUp(object? sender, KeyEventArgs e)
+    {
+        if (!_pendingKeyUpAction.TryConsume(e.Key, out var action))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        Close(action == DialogKeyUpAction.Activate && !(IsYesNo && SecondaryButton.IsFocused));
     }
 
     internal static DialogKeyAction GetKeyAction(Key key) => key switch
