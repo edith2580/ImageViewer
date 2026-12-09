@@ -1,0 +1,29 @@
+[package]
+name = "iv-app"
+description = "ImageViewer 프로그램 (egui UI)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "imageviewer"
+path = "src/main.rs"
+
+[dependencies]
+iv-core = { path = "../iv-core" }
+iv-color = { path = "../iv-color" }
+iv-decode = { path = "../iv-decode" }
+iv-sources = { path = "../iv-sources" }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "wgpu", "wayland", "x11", "accesskit"] }
+egui = { version = "0.38", default-features = false }
+egui_extras = { version = "0.38", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "0.18"
+trash = "5"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+raw-window-handle = "0.6"
+
+[dev-dependencies]
+tempfile = "3"

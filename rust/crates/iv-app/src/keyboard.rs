@@ -1,0 +1,423 @@
+//! 단축키 (C# `KeyboardHelper`, `KeyUpActionGate`).
+//!
+//! 키는 가능하면 물리 키(자판 위치)로 판별한다. 한글 IME 가 켜져 있어도 단축키가 동작하게 하려는 것이다.
+
+use egui::{Key, Modifiers};
+
+/// 메인 창 단축키 동작.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShortcutAction {
+    ToggleFullScreen,
+    Exit,
+    Minimize,
+    ToggleMenus,
+    Previous,
+    Next,
+    PreviousPage,
+    NextPage,
+    PreviousSource,
+    NextSource,
+    RotateClockwise,
+    RotateCounterClockwise,
+    FlipHorizontal,
+    FlipVertical,
+    ToggleInfoPanel,
+    ToggleComicMode,
+    ToggleComicDirection,
+    ToggleComicBlankPage,
+    First,
+    Last,
+    OpenImageList,
+    ModeOriginal,
+    ModeFitWidth,
+    ModeFitHeight,
+    ModeFill,
+    FilterNone,
+    FilterSmooth,
+    FilterSmoothSharpen,
+    ZoomIn,
+    ZoomOut,
+    ToggleSlideShow,
+    DeleteFile,
+    OpenSettings,
+}
+
+/// 모달 대화 상자를 여는 단축키. KeyDown 에서 예약하고 KeyUp 에서 실행한다.
+///
+/// Wayland 에서 KeyDown 도중 모달 대화 상자로 부모 창이 비활성화되면 키 반복이 멈추지 않아
+/// 창이 무한히 열렸다 닫히는 문제(C# v1.1.10 수정)를 피한다. 네이티브 파일 · 확인 대화 상자에도 같은 규칙을 쓴다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeferredDialogAction {
+    OpenImageList,
+    DeleteFile,
+    OpenSettings,
+    OpenFile,
+    OpenFolder,
+}
+
+/// 상단 메뉴 (Alt + 문자).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TopMenu {
+    File,
+    View,
+    Filter,
+    SlideShow,
+    Settings,
+}
+
+/// 수식키 조합을 C# `KeyModifiers` 처럼 다룬다. Windows · Linux 의 `command` 는 Ctrl 이므로 쓰지 않는다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    /// macOS Command.
+    pub meta: bool,
+}
+
+impl Mods {
+    #[cfg(test)]
+    pub const NONE: Self = Self {
+        ctrl: false,
+        shift: false,
+        alt: false,
+        meta: false,
+    };
+
+    pub fn from_egui(m: Modifiers) -> Self {
+        Self {
+            ctrl: m.ctrl,
+            shift: m.shift,
+            alt: m.alt,
+            meta: m.mac_cmd,
+        }
+    }
+
+    fn only_meta(self) -> bool {
+        self.meta && !self.ctrl && !self.alt && !self.shift
+    }
+}
+
+/// 메인 창 단축키를 판별한다.
+pub fn get_action(key: Key, m: Mods) -> Option<ShortcutAction> {
+    use ShortcutAction as A;
+
+    if m.alt && key == Key::Enter {
+        return Some(A::ToggleFullScreen);
+    }
+    // macOS 표준 전체 화면 전환 (Ctrl + Cmd + F)
+    if m.ctrl && m.meta && !m.alt && !m.shift && key == Key::F {
+        return Some(A::ToggleFullScreen);
+    }
+    // macOS Command 기본 단축키
+    if m.only_meta() {
+        return match key {
+            Key::W | Key::Q => Some(A::Exit),
+            Key::M => Some(A::Minimize),
+            Key::Comma => Some(A::OpenSettings),
+            Key::Backspace => Some(A::DeleteFile),
+            Key::Plus | Key::Equals => Some(A::ZoomIn),
+            Key::Minus => Some(A::ZoomOut),
+            _ => None,
+        };
+    }
+    // Ctrl/Alt/Meta 조합은 메뉴 · OS 기본 단축키에 양보한다.
+    if m.ctrl || m.alt || m.meta {
+        return None;
+    }
+
+    Some(match key {
+        Key::Escape => A::Exit,
+        Key::Backtick => A::ToggleMenus,
+        Key::ArrowLeft | Key::ArrowUp | Key::Backspace => A::Previous,
+        Key::ArrowRight | Key::ArrowDown => A::Next,
+        Key::PageUp => A::PreviousPage,
+        Key::PageDown => A::NextPage,
+        Key::OpenBracket => A::PreviousSource,
+        Key::CloseBracket => A::NextSource,
+        Key::R => A::RotateClockwise,
+        Key::L => A::RotateCounterClockwise,
+        Key::H => A::FlipHorizontal,
+        Key::V => A::FlipVertical,
+        Key::Tab => A::ToggleInfoPanel,
+        Key::C => A::ToggleComicMode,
+        Key::D => A::ToggleComicDirection,
+        Key::B => A::ToggleComicBlankPage,
+        Key::Home => A::First,
+        Key::End => A::Last,
+        Key::Enter => A::OpenImageList,
+        Key::Num0 => A::ModeOriginal,
+        Key::Num7 => A::ModeFitWidth,
+        Key::Num8 => A::ModeFitHeight,
+        Key::Num9 => A::ModeFill,
+        Key::U => A::FilterNone,
+        Key::I => A::FilterSmooth,
+        Key::S => A::FilterSmoothSharpen,
+        Key::Plus | Key::Equals => A::ZoomIn,
+        Key::Minus => A::ZoomOut,
+        Key::Space => A::ToggleSlideShow,
+        Key::Delete => A::DeleteFile,
+        _ => return None,
+    })
+}
+
+/// 모달 대화 상자를 여는 단축키인지 판별한다 (KeyDown 에서 예약, KeyUp 에서 실행).
+pub fn get_deferred_action(key: Key, m: Mods) -> Option<DeferredDialogAction> {
+    if key == Key::O && !m.alt {
+        let primary = m.ctrl != m.meta; // Ctrl 또는 Cmd 하나만
+        if primary && !m.shift {
+            return Some(DeferredDialogAction::OpenFile);
+        }
+        if primary && m.shift {
+            return Some(DeferredDialogAction::OpenFolder);
+        }
+    }
+    match get_action(key, m)? {
+        ShortcutAction::OpenImageList => Some(DeferredDialogAction::OpenImageList),
+        ShortcutAction::DeleteFile => Some(DeferredDialogAction::DeleteFile),
+        ShortcutAction::OpenSettings => Some(DeferredDialogAction::OpenSettings),
+        _ => None,
+    }
+}
+
+/// 대화 상자를 닫는 키 (Esc, macOS Cmd+W).
+pub fn is_close_dialog_key(key: Key, m: Mods, is_mac: bool) -> bool {
+    key == Key::Escape || (is_mac && m.only_meta() && key == Key::W)
+}
+
+/// 상단 메뉴를 여는 단축키 (Alt + F/V/T/S/O).
+pub fn get_top_menu(key: Key, m: Mods) -> Option<TopMenu> {
+    if !m.alt || m.ctrl || m.meta || m.shift {
+        return None;
+    }
+    match key {
+        Key::F => Some(TopMenu::File),
+        Key::V => Some(TopMenu::View),
+        Key::T => Some(TopMenu::Filter),
+        Key::S => Some(TopMenu::SlideShow),
+        Key::O => Some(TopMenu::Settings),
+        _ => None,
+    }
+}
+
+/// KeyDown 에서 예약한 동작을 같은 키의 KeyUp 에서 한 번만 실행하게 한다 (C# `KeyUpActionGate`).
+/// egui 는 수식키 자체를 키 이벤트로 보내지 않으므로, 다른 키가 눌리면 예약을 취소하기만 하면 된다.
+#[derive(Debug)]
+pub struct KeyUpActionGate<T: Copy> {
+    pending: Option<(Key, T)>,
+}
+
+impl<T: Copy> Default for KeyUpActionGate<T> {
+    fn default() -> Self {
+        Self { pending: None }
+    }
+}
+
+impl<T: Copy> KeyUpActionGate<T> {
+    #[cfg(test)]
+    pub fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn arm(&mut self, key: Key, action: T) {
+        self.pending = Some((key, action));
+    }
+
+    /// 예약한 키가 아닌 다른 키가 눌리면 예약을 취소한다.
+    pub fn cancel_if_other_key(&mut self, key: Key) {
+        if matches!(self.pending, Some((k, _)) if k != key) {
+            self.pending = None;
+        }
+    }
+
+    /// 예약한 키가 떼어졌으면 동작을 꺼낸다.
+    pub fn try_consume(&mut self, key: Key) -> Option<T> {
+        match self.pending {
+            Some((k, action)) if k == key => {
+                self.pending = None;
+                Some(action)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.pending = None;
+    }
+}
+
+/// 단축키 안내 (도움말 창).
+pub const SHORTCUT_GUIDE: &[(&str, &str)] = &[
+    ("← ↑ Backspace / → ↓", "이전 / 다음 이미지"),
+    (
+        "PageUp / PageDown",
+        "이전 / 다음 페이지 (다중 페이지 이미지)",
+    ),
+    ("Home / End", "처음 / 마지막 이미지"),
+    ("[ / ]", "이전 / 다음 폴더 · 압축 파일"),
+    (
+        "마우스 휠",
+        "이전 / 다음 이미지 (설정에서 확대 · 축소로 변경)",
+    ),
+    ("Ctrl + 휠", "확대 · 축소 (휠 설정과 반대 동작)"),
+    ("Shift + 휠", "위아래 이동"),
+    ("+ / -", "확대 / 축소"),
+    (
+        "0 / 7 / 8 / 9",
+        "원본 크기 / 너비 맞춤 / 높이 맞춤 / 화면 맞춤",
+    ),
+    ("R / L", "오른쪽 / 왼쪽으로 회전"),
+    ("H / V", "좌우 / 상하 반전"),
+    ("U / I / S", "필터: 없음 / 부드럽게 / 부드럽게+선명하게"),
+    ("C / D / B", "코믹 뷰어 / 페이지 방향 / 빈 페이지 넣기"),
+    ("Space", "슬라이드쇼 시작 · 정지"),
+    ("Enter", "이미지 목록"),
+    ("Tab", "정보 패널"),
+    ("`", "메뉴 · 하단 바 고정 전환"),
+    ("Delete", "휴지통으로 이동"),
+    ("Ctrl + O / Ctrl + Shift + O", "파일 열기 / 폴더 열기"),
+    ("Alt + Enter", "전체 화면"),
+    (
+        "Alt + F/V/T/S/O",
+        "파일 / 보기 / 필터 / 슬라이드쇼 / 설정 메뉴",
+    ),
+    ("Esc", "대화 상자 닫기 · 프로그램 종료"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CTRL: Mods = Mods {
+        ctrl: true,
+        ..Mods::NONE
+    };
+    const META: Mods = Mods {
+        meta: true,
+        ..Mods::NONE
+    };
+
+    #[test]
+    fn plain_keys() {
+        assert_eq!(
+            get_action(Key::ArrowLeft, Mods::NONE),
+            Some(ShortcutAction::Previous)
+        );
+        assert_eq!(
+            get_action(Key::Backspace, Mods::NONE),
+            Some(ShortcutAction::Previous)
+        );
+        assert_eq!(
+            get_action(Key::Num9, Mods::NONE),
+            Some(ShortcutAction::ModeFill)
+        );
+        assert_eq!(
+            get_action(Key::Equals, Mods::NONE),
+            Some(ShortcutAction::ZoomIn)
+        );
+        let shift = Mods {
+            shift: true,
+            ..Mods::NONE
+        };
+        assert_eq!(get_action(Key::Plus, shift), Some(ShortcutAction::ZoomIn));
+        assert_eq!(
+            get_action(Key::Escape, Mods::NONE),
+            Some(ShortcutAction::Exit)
+        );
+        assert_eq!(get_action(Key::Q, Mods::NONE), None);
+    }
+
+    #[test]
+    fn modifier_combinations_yield_to_menus() {
+        assert_eq!(get_action(Key::ArrowLeft, CTRL), None);
+        assert_eq!(get_action(Key::R, CTRL), None);
+        let alt = Mods {
+            alt: true,
+            ..Mods::NONE
+        };
+        assert_eq!(
+            get_action(Key::Enter, alt),
+            Some(ShortcutAction::ToggleFullScreen)
+        );
+        assert_eq!(get_action(Key::F, alt), None);
+        assert_eq!(get_top_menu(Key::F, alt), Some(TopMenu::File));
+        assert_eq!(get_top_menu(Key::F, Mods::NONE), None);
+    }
+
+    #[test]
+    fn mac_command_shortcuts() {
+        assert_eq!(get_action(Key::W, META), Some(ShortcutAction::Exit));
+        assert_eq!(
+            get_action(Key::Comma, META),
+            Some(ShortcutAction::OpenSettings)
+        );
+        assert_eq!(
+            get_action(Key::Backspace, META),
+            Some(ShortcutAction::DeleteFile)
+        );
+        let ctrl_meta = Mods {
+            ctrl: true,
+            meta: true,
+            ..Mods::NONE
+        };
+        assert_eq!(
+            get_action(Key::F, ctrl_meta),
+            Some(ShortcutAction::ToggleFullScreen)
+        );
+        assert!(is_close_dialog_key(Key::W, META, true));
+        assert!(!is_close_dialog_key(Key::W, META, false));
+        assert!(is_close_dialog_key(Key::Escape, Mods::NONE, false));
+    }
+
+    #[test]
+    fn deferred_dialog_actions() {
+        use DeferredDialogAction as D;
+        assert_eq!(get_deferred_action(Key::O, CTRL), Some(D::OpenFile));
+        assert_eq!(get_deferred_action(Key::O, META), Some(D::OpenFile));
+        let ctrl_shift = Mods {
+            shift: true,
+            ..CTRL
+        };
+        assert_eq!(get_deferred_action(Key::O, ctrl_shift), Some(D::OpenFolder));
+        assert_eq!(
+            get_deferred_action(Key::Enter, Mods::NONE),
+            Some(D::OpenImageList)
+        );
+        assert_eq!(
+            get_deferred_action(Key::Delete, Mods::NONE),
+            Some(D::DeleteFile)
+        );
+        assert_eq!(get_deferred_action(Key::Comma, META), Some(D::OpenSettings));
+        assert_eq!(get_deferred_action(Key::O, Mods::NONE), None);
+        assert_eq!(get_deferred_action(Key::ArrowRight, Mods::NONE), None);
+    }
+
+    #[test]
+    fn key_up_gate_runs_once_on_matching_key_up() {
+        let mut gate = KeyUpActionGate::default();
+        gate.arm(Key::Enter, DeferredDialogAction::OpenImageList);
+        assert!(gate.has_pending());
+        // 키 반복(같은 키 KeyDown)은 예약을 유지한다
+        gate.cancel_if_other_key(Key::Enter);
+        assert_eq!(gate.try_consume(Key::Space), None);
+        assert_eq!(
+            gate.try_consume(Key::Enter),
+            Some(DeferredDialogAction::OpenImageList)
+        );
+        // 두 번째 KeyUp 은 아무것도 하지 않는다
+        assert_eq!(gate.try_consume(Key::Enter), None);
+    }
+
+    #[test]
+    fn key_up_gate_cancels_on_other_key() {
+        let mut gate = KeyUpActionGate::default();
+        gate.arm(Key::Delete, DeferredDialogAction::DeleteFile);
+        gate.cancel_if_other_key(Key::ArrowRight);
+        assert!(!gate.has_pending());
+        assert_eq!(gate.try_consume(Key::Delete), None);
+
+        gate.arm(Key::O, DeferredDialogAction::OpenFile);
+        gate.reset();
+        assert_eq!(gate.try_consume(Key::O), None);
+    }
+}

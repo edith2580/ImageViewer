@@ -1,0 +1,1496 @@
+//! 메인 창 (C# `MainWindow`): 상단 메뉴 바, 이미지 영역, 하단 바(썸네일), 정보 패널 · OSD 등 겹쳐 그리는 요소,
+//! 키보드 · 마우스 입력.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use egui::{
+    Align, Align2, Color32, CornerRadius, CursorIcon, Event, FontFamily, FontId, Frame, Id, Margin,
+    PointerButton, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions,
+    TextureWrapMode, Ui, Vec2, ViewportCommand, pos2, vec2,
+};
+use iv_core::settings::SettingsStore;
+use iv_core::transform::ImageTransform;
+use iv_core::{
+    ColorManagementMode, ComicReadingDirection, DisplayMode, ImageFilter, MouseWheelAction,
+    SlideShowMode, ViewerBackground,
+};
+
+use crate::dialogs::{self, Dialog};
+use crate::info;
+use crate::keyboard::{self, DeferredDialogAction, KeyUpActionGate, Mods, ShortcutAction, TopMenu};
+use crate::platform;
+use crate::viewer::{PendingConfirm, Thumb, Viewer};
+use crate::wheel::{self, WheelStepFilter};
+
+const ACCENT: Color32 = Color32::from_rgb(0x4C, 0xA3, 0xFF);
+/// 고정 해제한 바를 보이게 하는 가장자리 영역 (포인트).
+const MIN_REVEAL_ZONE: f32 = 8.0;
+/// 모니터 색 프로필을 다시 확인하기까지 창 이동 후 기다리는 시간.
+const DISPLAY_COLOR_DELAY: Duration = Duration::from_millis(400);
+/// 설정이 바뀐 뒤 저장하기까지 기다리는 시간.
+const SETTINGS_SAVE_DELAY: Duration = Duration::from_secs(1);
+
+pub struct App {
+    v: Viewer,
+    gate: KeyUpActionGate<DeferredDialogAction>,
+    keys: Vec<Event>,
+    deferred: Option<DeferredDialogAction>,
+    nav_wheel: WheelStepFilter,
+    zoom_wheel: WheelStepFilter,
+    dialog: Option<Dialog>,
+    open_menu: Option<TopMenu>,
+    pan: Option<(Pos2, Vec2)>,
+    top_bar_height: f32,
+    bottom_bar_rect: Rect,
+    last_title: String,
+    start_path: Option<PathBuf>,
+    started: bool,
+    checker: Option<TextureHandle>,
+    window: Option<isize>,
+    last_outer: Option<Rect>,
+    display_check_at: Option<Instant>,
+    last_thumb_index: Option<usize>,
+    is_mac: bool,
+    clock: Instant,
+    /// 마지막으로 저장한 설정. 바뀌면 잠시 뒤 저장한다 (강제 종료돼도 남도록).
+    saved_settings: iv_core::settings::ViewerSettings,
+    save_due: Option<Instant>,
+}
+
+impl App {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        store: SettingsStore,
+        start_path: Option<PathBuf>,
+    ) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        platform::install_fonts(&ctx);
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        ctx.set_theme(egui::Theme::Dark);
+        let window = platform::window_id(cc);
+        let is_mac = platform::is_mac();
+        let saved_settings = store.current().clone();
+        Self {
+            v: Viewer::new(ctx, store),
+            gate: KeyUpActionGate::default(),
+            keys: Vec::new(),
+            deferred: None,
+            nav_wheel: WheelStepFilter::for_navigation(is_mac),
+            zoom_wheel: WheelStepFilter::for_zoom(is_mac),
+            dialog: None,
+            open_menu: None,
+            pan: None,
+            top_bar_height: 0.0,
+            bottom_bar_rect: Rect::NOTHING,
+            last_title: String::new(),
+            start_path,
+            started: false,
+            checker: None,
+            window,
+            last_outer: None,
+            display_check_at: Some(Instant::now()),
+            last_thumb_index: None,
+            is_mac,
+            clock: Instant::now(),
+            saved_settings,
+            save_due: None,
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.clock.elapsed().as_millis() as u64
+    }
+
+    // ------------------------------------------------------------------
+    // 키보드
+
+    fn handle_keys(&mut self, ctx: &egui::Context) {
+        let events = std::mem::take(&mut self.keys);
+        for event in events {
+            let Event::Key {
+                key,
+                pressed,
+                modifiers,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            let mods = Mods::from_egui(modifiers);
+            if !pressed {
+                if let Some(action) = self.gate.try_consume(key) {
+                    self.deferred = Some(action);
+                }
+                continue;
+            }
+            if let Some(menu) = keyboard::get_top_menu(key, mods) {
+                self.gate.reset();
+                self.open_menu = Some(menu);
+                continue;
+            }
+            // 모달 대화 상자를 여는 단축키는 KeyDown 에서 예약하고 KeyUp 에서 실행한다 (Wayland 무한 반복 방지).
+            if let Some(action) = keyboard::get_deferred_action(key, mods) {
+                self.gate.arm(key, action);
+                continue;
+            }
+            self.gate.cancel_if_other_key(key);
+            if let Some(action) = keyboard::get_action(key, mods) {
+                self.run_action(ctx, action);
+            }
+        }
+    }
+
+    fn run_action(&mut self, ctx: &egui::Context, action: ShortcutAction) {
+        use ShortcutAction as A;
+        let v = &mut self.v;
+        match action {
+            A::ToggleFullScreen => toggle_fullscreen(ctx),
+            A::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
+            A::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+            A::ToggleMenus => {
+                let d = &v.settings().display;
+                let pin = !(d.top_bar_pinned || d.bottom_bar_pinned);
+                v.settings_mut().display.top_bar_pinned = pin;
+                v.settings_mut().display.bottom_bar_pinned = pin;
+                v.show_osd(if pin {
+                    "상단 · 하단 바 고정"
+                } else {
+                    "상단 · 하단 바 고정 해제 (마우스를 위 / 아래 가장자리에 올리면 표시)"
+                });
+            }
+            A::Previous => v.previous(),
+            A::Next => v.next(),
+            A::PreviousPage => v.previous_page(),
+            A::NextPage => v.next_page(),
+            A::PreviousSource => {
+                if !v.open_adjacent_source(-1) {
+                    self.deferred = Some(DeferredDialogAction::OpenFile);
+                }
+            }
+            A::NextSource => {
+                if !v.open_adjacent_source(1) {
+                    self.deferred = Some(DeferredDialogAction::OpenFile);
+                }
+            }
+            A::RotateClockwise => v.apply_transform(ImageTransform::rotate_clockwise),
+            A::RotateCounterClockwise => {
+                v.apply_transform(ImageTransform::rotate_counter_clockwise)
+            }
+            A::FlipHorizontal => v.apply_transform(ImageTransform::flip_horizontally),
+            A::FlipVertical => v.apply_transform(ImageTransform::flip_vertically),
+            A::ToggleInfoPanel => {
+                let visible = !v.settings().display.info_panel_visible;
+                v.settings_mut().display.info_panel_visible = visible;
+            }
+            A::ToggleComicMode => v.toggle_comic_mode(),
+            A::ToggleComicDirection => v.toggle_comic_direction(),
+            A::ToggleComicBlankPage => v.toggle_comic_blank_page(),
+            A::First => v.first(),
+            A::Last => v.last(),
+            A::ModeOriginal => v.set_display_mode(DisplayMode::Original),
+            A::ModeFitWidth => v.set_display_mode(DisplayMode::FitWidth),
+            A::ModeFitHeight => v.set_display_mode(DisplayMode::FitHeight),
+            A::ModeFill => v.set_display_mode(DisplayMode::Fill),
+            A::FilterNone => v.set_filter(ImageFilter::None),
+            A::FilterSmooth => v.set_filter(ImageFilter::Smooth),
+            A::FilterSmoothSharpen => v.set_filter(ImageFilter::SmoothSharpen),
+            A::ZoomIn => v.zoom_step(true, None),
+            A::ZoomOut => v.zoom_step(false, None),
+            A::ToggleSlideShow => v.toggle_slideshow(),
+            A::OpenImageList => self.deferred = Some(DeferredDialogAction::OpenImageList),
+            A::DeleteFile => self.deferred = Some(DeferredDialogAction::DeleteFile),
+            A::OpenSettings => self.deferred = Some(DeferredDialogAction::OpenSettings),
+        }
+    }
+
+    /// KeyUp 에서 꺼낸(또는 메뉴에서 고른) 대화 상자 동작을 실행한다. 프레임을 다 그린 뒤에 부른다.
+    fn run_deferred(&mut self) {
+        let Some(action) = self.deferred.take() else {
+            return;
+        };
+        if self.dialog.is_some() {
+            return;
+        }
+        match action {
+            DeferredDialogAction::OpenImageList => {
+                if !self.v.images.is_empty() {
+                    self.dialog = Some(Dialog::image_list(&self.v));
+                }
+            }
+            DeferredDialogAction::DeleteFile => self.v.request_delete(),
+            DeferredDialogAction::OpenSettings => {
+                self.dialog = Some(Dialog::settings(self.v.settings().clone()));
+            }
+            DeferredDialogAction::OpenFile => {
+                let mut extensions: Vec<&str> = iv_core::format::SUPPORTED_EXTENSIONS.to_vec();
+                extensions.extend_from_slice(iv_core::format::ARCHIVE_EXTENSIONS);
+                let picked = rfd::FileDialog::new()
+                    .set_title("이미지 또는 압축 파일 열기")
+                    .add_filter("이미지 · 압축 파일", &extensions)
+                    .add_filter("모든 파일", &["*"])
+                    .pick_file();
+                if let Some(path) = picked {
+                    self.v.open_path(path);
+                }
+            }
+            DeferredDialogAction::OpenFolder => {
+                if let Some(path) = rfd::FileDialog::new().set_title("폴더 열기").pick_folder()
+                {
+                    self.v.open_path(path);
+                }
+            }
+        }
+    }
+
+    fn run_confirm(&mut self) {
+        let Some(confirm) = self.v.pending_confirm.take() else {
+            return;
+        };
+        match confirm {
+            PendingConfirm::Delete { path, info } => {
+                let folder = path
+                    .parent()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                let answer = rfd::MessageDialog::new()
+                    .set_level(rfd::MessageLevel::Warning)
+                    .set_title("휴지통으로 이동")
+                    .set_description(format!(
+                        "이 파일을 휴지통으로 옮길까요?\n\n{}\n{} · {}",
+                        info.name,
+                        iv_core::file_size::format(info.size as i64),
+                        folder
+                    ))
+                    .set_buttons(rfd::MessageButtons::YesNo)
+                    .show();
+                if answer == rfd::MessageDialogResult::Yes {
+                    self.v.delete_confirmed(&path, &info);
+                } else if self.v.slideshow_playing {
+                    self.v.restart_slideshow_timer();
+                }
+            }
+        }
+    }
+
+    /// 설정이 바뀌면 1초 뒤에 저장한다.
+    fn autosave(&mut self, ctx: &egui::Context) {
+        if *self.v.settings() == self.saved_settings {
+            self.save_due = None;
+            return;
+        }
+        let now = Instant::now();
+        let due = *self.save_due.get_or_insert(now + SETTINGS_SAVE_DELAY);
+        if now < due {
+            ctx.request_repaint_after(due - now);
+            return;
+        }
+        self.save_due = None;
+        if let Err(e) = self.v.store.save() {
+            eprintln!("설정을 저장하지 못했습니다: {e}");
+        }
+        self.saved_settings = self.v.settings().clone();
+    }
+
+    // ------------------------------------------------------------------
+    // 창 상태 · 색
+
+    fn track_window(&mut self, ctx: &egui::Context) {
+        let (outer, inner, maximized, fullscreen) = ctx.input(|i| {
+            let vp = i.viewport();
+            (
+                vp.outer_rect,
+                vp.inner_rect,
+                vp.maximized.unwrap_or(false),
+                vp.fullscreen.unwrap_or(false),
+            )
+        });
+        if !fullscreen {
+            let w = &mut self.v.settings_mut().window;
+            w.is_maximized = maximized;
+            if !maximized {
+                if let Some(inner) = inner {
+                    w.width = inner.width() as f64;
+                    w.height = inner.height() as f64;
+                }
+                if let Some(outer) = outer {
+                    w.left = Some(outer.min.x as f64);
+                    w.top = Some(outer.min.y as f64);
+                }
+            }
+        }
+        // 창이 다른 모니터로 옮겨 갔을 수 있으면 잠시 뒤 모니터 색 프로필을 다시 읽는다.
+        if outer != self.last_outer {
+            self.last_outer = outer;
+            self.display_check_at = Some(Instant::now() + DISPLAY_COLOR_DELAY);
+        }
+        if let Some(at) = self.display_check_at {
+            let now = Instant::now();
+            if now >= at {
+                self.display_check_at = None;
+                let display = platform::read_display_color(self.window);
+                if self.v.color.set_display(display) {
+                    self.v.on_color_changed();
+                }
+            } else {
+                ctx.request_repaint_after(at - now);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 그리기
+
+    fn background_color(&self) -> Color32 {
+        match self.v.settings().display.background {
+            ViewerBackground::DarkGray => Color32::from_rgb(0x20, 0x20, 0x20),
+            ViewerBackground::Gray => Color32::from_rgb(0x80, 0x80, 0x80),
+            ViewerBackground::White => Color32::WHITE,
+            ViewerBackground::Checkerboard => Color32::from_rgb(0xCC, 0xCC, 0xCC),
+            ViewerBackground::Black => Color32::BLACK,
+        }
+    }
+
+    fn foreground_color(&self) -> Color32 {
+        match self.v.settings().display.background {
+            ViewerBackground::White | ViewerBackground::Checkerboard | ViewerBackground::Gray => {
+                Color32::from_rgb(0x30, 0x30, 0x30)
+            }
+            _ => Color32::from_rgb(0xC8, 0xC8, 0xC8),
+        }
+    }
+
+    fn paint_background(&mut self, ui: &Ui, rect: Rect) {
+        let painter = ui.painter_at(rect);
+        if self.v.settings().display.background != ViewerBackground::Checkerboard {
+            painter.rect_filled(rect, 0.0, self.background_color());
+            return;
+        }
+        let checker = self.checker.get_or_insert_with(|| {
+            let light = Color32::from_rgb(0xCC, 0xCC, 0xCC);
+            let dark = Color32::from_rgb(0x99, 0x99, 0x99);
+            let pixels = (0..256)
+                .map(|i| {
+                    let (x, y) = (i % 16, i / 16);
+                    if (x < 8) == (y < 8) { dark } else { light }
+                })
+                .collect();
+            ui.ctx().load_texture(
+                "checker",
+                egui::ColorImage::new([16, 16], pixels),
+                TextureOptions {
+                    wrap_mode: TextureWrapMode::Repeat,
+                    ..TextureOptions::NEAREST
+                },
+            )
+        });
+        let uv = Rect::from_min_max(
+            pos2(0.0, 0.0),
+            pos2(rect.width() / 16.0, rect.height() / 16.0),
+        );
+        painter.image(checker.id(), rect, uv, Color32::WHITE);
+    }
+
+    fn viewport_ui(&mut self, ui: &mut Ui) {
+        let rect = ui.max_rect();
+        let ctx = ui.ctx().clone();
+        self.v.viewport = rect;
+        self.v.ppp = ctx.pixels_per_point();
+        let response = ui.allocate_rect(rect, Sense::click_and_drag());
+        self.paint_background(ui, rect);
+        let painter = ui.painter_at(rect);
+
+        // 이미지
+        if self.v.shown_is_current()
+            && let Some(layout) = self.v.layout()
+        {
+            self.v.update_position(layout.size);
+            let origin = snap(rect.min + self.v.offset, self.v.ppp);
+            let shown = self.v.shown.as_ref().expect("shown");
+            for page in &layout.pages {
+                let page_rect = page.rect.translate(origin.to_vec2());
+                let Some(decoded) = page.decoded else {
+                    continue;
+                };
+                if !self.v.is_comic()
+                    && let Some(anim) = &self.v.anim_texture
+                {
+                    painter.image(anim.id(), page_rect, unit_uv(), Color32::WHITE);
+                } else if let Some(texture) = self.v.texture_for_page(shown, decoded) {
+                    texture.paint(&painter, page_rect, Color32::WHITE);
+                }
+            }
+        } else if self.v.show_placeholder() {
+            self.paint_placeholder(&painter, rect);
+        } else if let Some(shown) = &self.v.shown {
+            // 다음 이미지를 불러오는 동안 이전 이미지를 그대로 둔다.
+            let origin = snap(rect.center() - shown.layout.size / 2.0, self.v.ppp);
+            let mut texture_index = 0;
+            for page in &shown.layout.pages {
+                if page.decoded.is_none() {
+                    continue;
+                }
+                if let Some(texture) = shown.textures.get(texture_index) {
+                    texture.paint(
+                        &painter,
+                        page.rect.translate(origin.to_vec2()),
+                        Color32::WHITE,
+                    );
+                }
+                texture_index += 1;
+            }
+        }
+
+        self.viewport_input(&ctx, &response, rect);
+
+        let fg = self.foreground_color();
+        if let Some(message) = self.v.message.clone().or_else(|| {
+            (self.v.source.is_none() && !self.v.opening).then(|| info::PLACEHOLDER_TEXT.to_owned())
+        }) {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                message,
+                FontId::proportional(16.0),
+                fg,
+            );
+        }
+
+        response.context_menu(|ui| {
+            self.context_menu(ui);
+        });
+    }
+
+    fn paint_placeholder(&self, painter: &egui::Painter, rect: Rect) {
+        let Some(index) = self.v.current_index() else {
+            return;
+        };
+        let Some(Thumb::Ready(handle, size)) = self.v.thumbs.get(&index) else {
+            return;
+        };
+        let mode = self.v.settings().display.mode;
+        let ppp = self.v.ppp as f64;
+        let layout = iv_core::resize::calculate(
+            mode,
+            1.0,
+            size[0] as u32,
+            size[1] as u32,
+            rect.width() as f64 * ppp,
+            rect.height() as f64 * ppp,
+        );
+        let size = vec2(
+            (layout.display_width / ppp) as f32,
+            (layout.display_height / ppp) as f32,
+        );
+        let image_rect = Rect::from_center_size(rect.center(), size);
+        painter.image(handle.id(), image_rect, unit_uv(), Color32::WHITE);
+    }
+
+    fn viewport_input(&mut self, ctx: &egui::Context, response: &egui::Response, rect: Rect) {
+        let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        let (extra1, extra2) = ctx.input(|i| {
+            (
+                i.pointer.button_pressed(PointerButton::Extra1),
+                i.pointer.button_pressed(PointerButton::Extra2),
+            )
+        });
+        if response.hovered() {
+            if extra1 {
+                self.v.previous();
+            }
+            if extra2 {
+                self.v.next();
+            }
+        }
+
+        if response.double_clicked_by(PointerButton::Primary) && !fullscreen {
+            let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+        }
+
+        // 끌기: 전체 화면이면 왼쪽 버튼으로 이동, 창 모드에서는 창 이동. 가운데 버튼은 항상 이동.
+        let pointer = ctx.input(|i| i.pointer.interact_pos());
+        if response.drag_started_by(PointerButton::Middle)
+            || (response.drag_started_by(PointerButton::Primary) && fullscreen)
+        {
+            if self.v.can_pan()
+                && let Some(p) = pointer
+            {
+                self.pan = Some((p, self.v.offset));
+            }
+        } else if response.drag_started_by(PointerButton::Primary) && !fullscreen {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        if let Some((start, start_offset)) = self.pan {
+            if response.dragged()
+                && let Some(p) = pointer
+            {
+                self.v.offset = start_offset + (p - start);
+                let size = self.v.layout().map_or(Vec2::ZERO, |l| l.size);
+                self.v.clamp_offset(size);
+                ctx.set_cursor_icon(CursorIcon::Grabbing);
+            } else if !response.dragged() {
+                self.pan = None;
+            }
+        } else if fullscreen && self.v.can_pan() && response.hovered() {
+            ctx.set_cursor_icon(CursorIcon::Grab);
+        }
+
+        // 휠
+        if !response.hovered() {
+            return;
+        }
+        let events = ctx.input(|i| i.events.clone());
+        for event in events {
+            let Event::MouseWheel {
+                unit,
+                delta,
+                modifiers,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            if modifiers.shift {
+                let points = wheel::continuous_points(unit, delta.y + delta.x, self.is_mac);
+                if points.abs() > 0.0 {
+                    self.v.offset.y += points;
+                    let size = self.v.layout().map_or(Vec2::ZERO, |l| l.size);
+                    self.v.clamp_offset(size);
+                }
+                continue;
+            }
+            let mut zoom = self.v.settings().display.mouse_wheel == MouseWheelAction::Zoom;
+            if modifiers.ctrl || modifiers.mac_cmd {
+                zoom = !zoom;
+            }
+            let lines = wheel::to_lines(unit, delta.y);
+            let now = self.now_ms();
+            if zoom {
+                self.nav_wheel.reset();
+                let step = self.zoom_wheel.process(lines, now);
+                if step != 0 {
+                    let anchor = ctx
+                        .input(|i| i.pointer.hover_pos())
+                        .filter(|p| rect.contains(*p));
+                    self.v.zoom_step(step > 0, anchor);
+                }
+            } else {
+                self.zoom_wheel.reset();
+                match self.nav_wheel.process(lines, now) {
+                    s if s > 0 => self.v.previous(),
+                    s if s < 0 => self.v.next(),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 메뉴
+
+    fn menu_bar(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let open = self.open_menu.take();
+        egui::MenuBar::new().ui(ui, |ui| {
+            let r = ui.menu_button("파일", |ui| self.file_menu(ui)).response;
+            open_if(&ctx, &r, open == Some(TopMenu::File));
+            let r = ui.menu_button("보기", |ui| self.view_menu(ui)).response;
+            open_if(&ctx, &r, open == Some(TopMenu::View));
+            let r = ui.menu_button("필터", |ui| self.filter_menu(ui)).response;
+            open_if(&ctx, &r, open == Some(TopMenu::Filter));
+            let r = ui
+                .menu_button("슬라이드쇼", |ui| self.slideshow_menu(ui))
+                .response;
+            open_if(&ctx, &r, open == Some(TopMenu::SlideShow));
+            let r = ui.menu_button("설정", |ui| self.settings_menu(ui)).response;
+            open_if(&ctx, &r, open == Some(TopMenu::Settings));
+
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(&self.v.title).color(Color32::GRAY)).truncate(),
+                );
+            });
+        });
+    }
+
+    fn file_menu(&mut self, ui: &mut Ui) {
+        if item(ui, "파일 열기...", "Ctrl+O") {
+            self.deferred = Some(DeferredDialogAction::OpenFile);
+        }
+        if item(ui, "폴더 열기...", "Ctrl+Shift+O") {
+            self.deferred = Some(DeferredDialogAction::OpenFolder);
+        }
+        ui.separator();
+        let has_images = !self.v.images.is_empty();
+        if ui
+            .add_enabled(
+                has_images,
+                egui::Button::new("이미지 목록...").shortcut_text("Enter"),
+            )
+            .clicked()
+        {
+            self.deferred = Some(DeferredDialogAction::OpenImageList);
+        }
+        if ui
+            .add_enabled(
+                self.v.can_delete(),
+                egui::Button::new("휴지통으로 이동").shortcut_text("Del"),
+            )
+            .clicked()
+        {
+            self.deferred = Some(DeferredDialogAction::DeleteFile);
+        }
+        ui.separator();
+        let has_source = self.v.source.is_some();
+        if ui
+            .add_enabled(
+                has_source,
+                egui::Button::new("이전 폴더 · 압축 파일").shortcut_text("["),
+            )
+            .clicked()
+        {
+            self.v.open_adjacent_source(-1);
+        }
+        if ui
+            .add_enabled(
+                has_source,
+                egui::Button::new("다음 폴더 · 압축 파일").shortcut_text("]"),
+            )
+            .clicked()
+        {
+            self.v.open_adjacent_source(1);
+        }
+        ui.separator();
+        if item(ui, "종료", "Esc") {
+            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
+    fn view_menu(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let mode = self.v.settings().display.mode;
+        for (m, label, key) in [
+            (DisplayMode::Original, "원본 크기", "0"),
+            (DisplayMode::FitWidth, "너비 맞춤", "7"),
+            (DisplayMode::FitHeight, "높이 맞춤", "8"),
+            (DisplayMode::Fill, "화면 맞춤", "9"),
+        ] {
+            if ui
+                .add(egui::Button::selectable(mode == m, label).shortcut_text(key))
+                .clicked()
+            {
+                self.v.set_display_mode(m);
+            }
+        }
+        ui.separator();
+        if item(ui, "확대", "+") {
+            self.v.zoom_step(true, None);
+        }
+        if item(ui, "축소", "-") {
+            self.v.zoom_step(false, None);
+        }
+        if item(ui, "배율 초기화", "") {
+            self.v.zoom_reset();
+        }
+        ui.separator();
+        if item(ui, "오른쪽으로 회전", "R") {
+            self.v.apply_transform(ImageTransform::rotate_clockwise);
+        }
+        if item(ui, "왼쪽으로 회전", "L") {
+            self.v
+                .apply_transform(ImageTransform::rotate_counter_clockwise);
+        }
+        if item(ui, "좌우 반전", "H") {
+            self.v.apply_transform(ImageTransform::flip_horizontally);
+        }
+        if item(ui, "상하 반전", "V") {
+            self.v.apply_transform(ImageTransform::flip_vertically);
+        }
+        ui.separator();
+        let comic = self.v.is_comic();
+        if ui
+            .add(egui::Button::selectable(comic, "코믹 뷰어 (2페이지)").shortcut_text("C"))
+            .clicked()
+        {
+            self.v.toggle_comic_mode();
+        }
+        if item(ui, "코믹 페이지 방향 전환", "D") {
+            self.v.toggle_comic_direction();
+        }
+        if ui
+            .add_enabled(
+                comic,
+                egui::Button::new("빈 페이지 넣기 · 빼기").shortcut_text("B"),
+            )
+            .clicked()
+        {
+            self.v.toggle_comic_blank_page();
+        }
+        ui.separator();
+        let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        if ui
+            .add(egui::Button::selectable(fullscreen, "전체 화면").shortcut_text("Alt+Enter"))
+            .clicked()
+        {
+            toggle_fullscreen(&ctx);
+        }
+        let d = self.v.settings().display.clone();
+        let mut info_visible = d.info_panel_visible;
+        if ui.checkbox(&mut info_visible, "정보 패널 (Tab)").changed() {
+            self.v.settings_mut().display.info_panel_visible = info_visible;
+        }
+        let mut top = d.top_bar_pinned;
+        if ui.checkbox(&mut top, "상단 바 고정").changed() {
+            self.v.settings_mut().display.top_bar_pinned = top;
+        }
+        let mut bottom = d.bottom_bar_pinned;
+        if ui.checkbox(&mut bottom, "하단 바 고정").changed() {
+            self.v.settings_mut().display.bottom_bar_pinned = bottom;
+        }
+        let mut thumbs = self.v.settings().thumbnail.visible;
+        if ui.checkbox(&mut thumbs, "썸네일 목록").changed() {
+            self.v.settings_mut().thumbnail.visible = thumbs;
+        }
+        let mut play = d.play_animations;
+        if ui.checkbox(&mut play, "애니메이션 재생").changed() {
+            self.v.settings_mut().display.play_animations = play;
+            self.v.stop_animation();
+            self.v.load_current(false);
+        }
+        ui.menu_button("배경", |ui| {
+            for (b, label) in [
+                (ViewerBackground::Black, "검정"),
+                (ViewerBackground::DarkGray, "어두운 회색"),
+                (ViewerBackground::Gray, "회색"),
+                (ViewerBackground::White, "흰색"),
+                (ViewerBackground::Checkerboard, "체크무늬"),
+            ] {
+                if ui.radio(d.background == b, label).clicked() {
+                    self.v.settings_mut().display.background = b;
+                }
+            }
+        });
+        ui.menu_button("색 관리", |ui| {
+            for m in [
+                ColorManagementMode::Auto,
+                ColorManagementMode::Srgb,
+                ColorManagementMode::DisplayP3,
+                ColorManagementMode::AdobeRgb,
+            ] {
+                if ui
+                    .radio(d.color_mode == m, info::color_mode_name(m))
+                    .clicked()
+                    && d.color_mode != m
+                {
+                    self.v.set_color_mode(m);
+                }
+            }
+            ui.separator();
+            ui.label(RichText::new(format!("현재: {}", self.v.color.status_text())).weak());
+        });
+    }
+
+    fn filter_menu(&mut self, ui: &mut Ui) {
+        let current = self.v.settings().display.filter;
+        for (f, key) in [
+            (ImageFilter::None, "U"),
+            (ImageFilter::Smooth, "I"),
+            (ImageFilter::SmoothSharpen, "S"),
+        ] {
+            let label = if f == ImageFilter::None {
+                "없음"
+            } else {
+                info::filter_name(f)
+            };
+            if ui
+                .add(egui::Button::selectable(current == f, label).shortcut_text(key))
+                .clicked()
+            {
+                self.v.set_filter(f);
+            }
+        }
+    }
+
+    fn slideshow_menu(&mut self, ui: &mut Ui) {
+        let playing = self.v.slideshow_playing;
+        if item(ui, if playing { "정지" } else { "시작" }, "Space") {
+            self.v.toggle_slideshow();
+        }
+        ui.separator();
+        let s = self.v.settings().slideshow.clone();
+        let mut seconds = s.interval_seconds;
+        ui.horizontal(|ui| {
+            ui.label("간격");
+            if ui
+                .add(egui::Slider::new(&mut seconds, 5..=90).suffix("초"))
+                .changed()
+            {
+                self.v.set_slideshow_interval(seconds);
+            }
+        });
+        for m in [SlideShowMode::Sequential, SlideShowMode::Random] {
+            if ui
+                .radio(s.mode == m, crate::viewer::slideshow_mode_name(m))
+                .clicked()
+            {
+                self.v.set_slideshow_mode(m);
+            }
+        }
+        let mut repeat = s.repeat;
+        if ui.checkbox(&mut repeat, "끝나면 처음부터 반복").changed() {
+            self.v.set_slideshow_repeat(repeat);
+        }
+    }
+
+    fn settings_menu(&mut self, ui: &mut Ui) {
+        if item(ui, "설정...", if self.is_mac { "Cmd+," } else { "" }) {
+            self.deferred = Some(DeferredDialogAction::OpenSettings);
+        }
+        if item(ui, "단축키 안내", "") {
+            self.dialog = Some(Dialog::Shortcuts);
+        }
+        if item(ui, "정보", "") {
+            self.dialog = Some(Dialog::About);
+        }
+    }
+
+    fn context_menu(&mut self, ui: &mut Ui) {
+        if item(ui, "파일 열기...", "Ctrl+O") {
+            self.deferred = Some(DeferredDialogAction::OpenFile);
+        }
+        if item(ui, "폴더 열기...", "Ctrl+Shift+O") {
+            self.deferred = Some(DeferredDialogAction::OpenFolder);
+        }
+        if ui
+            .add_enabled(
+                !self.v.images.is_empty(),
+                egui::Button::new("이미지 목록...").shortcut_text("Enter"),
+            )
+            .clicked()
+        {
+            self.deferred = Some(DeferredDialogAction::OpenImageList);
+        }
+        ui.separator();
+        ui.menu_button("보기", |ui| self.view_menu(ui));
+        ui.menu_button("필터", |ui| self.filter_menu(ui));
+        ui.menu_button("슬라이드쇼", |ui| self.slideshow_menu(ui));
+        ui.separator();
+        if ui
+            .add_enabled(
+                self.v.can_delete(),
+                egui::Button::new("휴지통으로 이동").shortcut_text("Del"),
+            )
+            .clicked()
+        {
+            self.deferred = Some(DeferredDialogAction::DeleteFile);
+        }
+        if item(ui, "설정...", "") {
+            self.deferred = Some(DeferredDialogAction::OpenSettings);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 하단 바
+
+    fn bottom_bar(&mut self, ctx: &egui::Context, viewport: Rect) {
+        let max_width = (viewport.width() - 32.0).max(200.0);
+        let response = egui::Area::new(Id::unique("bottom_bar"))
+            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -14.0))
+            .constrain_to(viewport)
+            .show(ctx, |ui| {
+                bubble_frame().show(ui, |ui| {
+                    ui.set_max_width(max_width);
+                    ui.vertical_centered(|ui| {
+                        self.bottom_controls(ui);
+                        if self.v.settings().thumbnail.visible && !self.v.images.is_empty() {
+                            ui.add_space(4.0);
+                            self.thumbnail_strip(ui, max_width - 20.0);
+                        }
+                    });
+                });
+            })
+            .response;
+        self.bottom_bar_rect = response.rect;
+    }
+
+    fn bottom_controls(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            if ui.small_button("－").on_hover_text("축소 (-)").clicked() {
+                self.v.zoom_step(false, None);
+            }
+            let scale = self.v.layout().map(|l| l.scale);
+            let text = scale.map_or("-".to_owned(), |s| format!("{:.0}%", s * 100.0));
+            if ui
+                .add(
+                    egui::Button::new(text)
+                        .frame(false)
+                        .min_size(vec2(52.0, 0.0)),
+                )
+                .on_hover_text("배율 초기화")
+                .clicked()
+            {
+                self.v.zoom_reset();
+            }
+            if ui.small_button("＋").on_hover_text("확대 (+)").clicked() {
+                self.v.zoom_step(true, None);
+            }
+            ui.separator();
+
+            let comic = self.v.is_comic();
+            if ui
+                .add(egui::Button::selectable(comic, "코믹"))
+                .on_hover_text("코믹 뷰어 (C)")
+                .clicked()
+            {
+                self.v.toggle_comic_mode();
+            }
+            if comic {
+                let dir = match self.v.settings().display.comic_direction {
+                    ComicReadingDirection::RightToLeft => "우→좌",
+                    ComicReadingDirection::LeftToRight => "좌→우",
+                };
+                if ui.button(dir).on_hover_text("페이지 방향 (D)").clicked() {
+                    self.v.toggle_comic_direction();
+                }
+                if ui
+                    .button("빈 페이지")
+                    .on_hover_text("빈 페이지 넣기 · 빼기 (B)")
+                    .clicked()
+                {
+                    self.v.toggle_comic_blank_page();
+                }
+            }
+            ui.separator();
+
+            if ui.button("◀").on_hover_text("이전 (←)").clicked() {
+                self.v.previous();
+            }
+            let page = self
+                .v
+                .decoded
+                .as_ref()
+                .filter(|_| !self.v.is_comic())
+                .map(|d| (d.page_index, d.page_count));
+            let comic_pair = self.v.current_spread().map(|s| (s.first, s.second));
+            let text = info::position_text(
+                self.v.current_index(),
+                self.v.images.len(),
+                page,
+                comic_pair,
+            );
+            ui.label(RichText::new(text).color(Color32::from_gray(230)));
+            if ui.button("▶").on_hover_text("다음 (→)").clicked() {
+                self.v.next();
+            }
+            if self.v.slideshow_playing {
+                ui.separator();
+                if ui
+                    .button("■ 슬라이드쇼")
+                    .on_hover_text("정지 (Space)")
+                    .clicked()
+                {
+                    self.v.toggle_slideshow();
+                }
+            }
+        });
+    }
+
+    fn thumbnail_strip(&mut self, ui: &mut Ui, width: f32) {
+        let size = self.v.settings().thumbnail.size as f32;
+        let ppp = ui.ctx().pixels_per_point();
+        let pixel_size = (size * ppp).round() as u32;
+        let cell = vec2(size + 6.0, size + 6.0);
+        let count = self.v.images.len();
+        let total = cell.x * count as f32;
+        let strip_width = total.min(width);
+        let current = self.v.current_index();
+        let spread = self.v.current_spread();
+
+        let mut scroll = egui::ScrollArea::horizontal()
+            .id_salt("thumbs")
+            .max_width(strip_width)
+            .min_scrolled_width(strip_width)
+            .scroll_bar_visibility(if self.v.settings().thumbnail.show_scroll_bar {
+                egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+            } else {
+                egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+            });
+        if current != self.last_thumb_index {
+            self.last_thumb_index = current;
+            if let Some(i) = current {
+                let x = (i as f32 + 0.5) * cell.x - strip_width / 2.0;
+                scroll =
+                    scroll.horizontal_scroll_offset(x.clamp(0.0, (total - strip_width).max(0.0)));
+            }
+        }
+
+        // 세로 휠로 가로 스크롤
+        let wheel_points = ui.ctx().input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    Event::MouseWheel { unit, delta, .. } => {
+                        Some(wheel::continuous_points(*unit, delta.y, self.is_mac))
+                    }
+                    _ => None,
+                })
+                .sum::<f32>()
+        });
+        let mut clicked = None;
+        let output = scroll.show_viewport(ui, |ui, view| {
+            if wheel_points != 0.0 && ui.rect_contains_pointer(ui.clip_rect()) {
+                ui.scroll_with_delta(vec2(wheel_points, 0.0));
+            }
+            ui.set_height(cell.y);
+            let (rect, _) = ui.allocate_exact_size(vec2(total, cell.y), Sense::hover());
+            let first = (view.min.x / cell.x).floor().max(0.0) as usize;
+            let last = ((view.max.x / cell.x).ceil() as usize).min(count);
+            for index in first..last {
+                let cell_rect =
+                    Rect::from_min_size(pos2(rect.min.x + index as f32 * cell.x, rect.min.y), cell);
+                let response = ui.interact(cell_rect, Id::unique(("thumb", index)), Sense::click());
+                if response.clicked() {
+                    clicked = Some(index);
+                }
+                let selected = spread.map_or(current == Some(index), |s| s.contains(index));
+                let inner = cell_rect.shrink(3.0);
+                let painter = ui.painter();
+                painter.rect_filled(inner, 3.0, Color32::from_gray(40));
+                self.v.request_thumbnail(index, pixel_size);
+                if let Some(Thumb::Ready(handle, size)) = self.v.thumbs.get(&index) {
+                    let fit = fit_size(vec2(size[0] as f32, size[1] as f32) / ppp, inner.size());
+                    painter.image(
+                        handle.id(),
+                        Rect::from_center_size(inner.center(), fit),
+                        unit_uv(),
+                        Color32::WHITE,
+                    );
+                }
+                if selected {
+                    painter.rect_stroke(
+                        inner,
+                        3.0,
+                        Stroke::new(2.0, ACCENT),
+                        egui::StrokeKind::Outside,
+                    );
+                } else if response.hovered() {
+                    painter.rect_stroke(
+                        inner,
+                        3.0,
+                        Stroke::new(1.0, Color32::from_gray(160)),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+                if response.hovered()
+                    && let Some(info) = self.v.images.get(index)
+                {
+                    response.on_hover_text(&info.name);
+                }
+            }
+            first..last
+        });
+        let visible = output.inner;
+        self.v.trim_thumbnails(visible);
+
+        if let Some(index) = clicked {
+            self.v.go_to(index, true);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 겹쳐 그리는 요소
+
+    fn overlays(&mut self, ctx: &egui::Context, viewport: Rect) {
+        // 정보 패널 (왼쪽 위)
+        if self.v.settings().display.info_panel_visible && !self.v.info_items.is_empty() {
+            self.info_panel(ctx, viewport);
+        }
+
+        // 프레임 · 페이지 정보 (왼쪽 아래)
+        if let Some(text) = self.v.frame_info() {
+            let bottom_gap = 14.0;
+            egui::Area::new(Id::unique("frame_info"))
+                .anchor(Align2::LEFT_BOTTOM, vec2(14.0, -bottom_gap))
+                .constrain_to(viewport)
+                .interactable(false)
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(Color32::from_black_alpha(0x8C))
+                        .corner_radius(8.0)
+                        .inner_margin(Margin::symmetric(12, 6))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(text)
+                                    .size(12.0)
+                                    .color(Color32::from_white_alpha(0xE6)),
+                            );
+                        });
+                });
+        }
+
+        // OSD (가운데 위)
+        if let Some((text, _)) = &self.v.osd {
+            egui::Area::new(Id::unique("osd"))
+                .anchor(Align2::CENTER_TOP, vec2(0.0, 16.0))
+                .constrain_to(viewport)
+                .interactable(false)
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(Color32::from_black_alpha(0xC0))
+                        .corner_radius(4.0)
+                        .inner_margin(Margin::symmetric(14, 6))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(text).size(14.0).color(Color32::WHITE));
+                        });
+                });
+        }
+
+        // 오류
+        if let Some(error) = &self.v.error {
+            egui::Area::new(Id::unique("error"))
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .constrain_to(viewport)
+                .interactable(false)
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(0x2A, 0x1A, 0x1A, 0xCC))
+                        .stroke(Stroke::new(1.0, Color32::from_rgb(0x8A, 0x3A, 0x3A)))
+                        .corner_radius(6.0)
+                        .inner_margin(Margin::symmetric(24, 16))
+                        .show(ui, |ui| {
+                            ui.set_max_width(640.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new("⚠ 이미지를 표시할 수 없습니다")
+                                        .size(15.0)
+                                        .color(Color32::from_rgb(0xFF, 0x9A, 0x9A))
+                                        .family(FontFamily::Name(platform::BOLD.into())),
+                                );
+                                ui.add_space(8.0);
+                                ui.label(RichText::new(error).color(Color32::from_gray(0xE8)));
+                                ui.add_space(10.0);
+                                ui.label(
+                                    RichText::new("← → 키로 다른 이미지로 이동할 수 있습니다.")
+                                        .size(11.0)
+                                        .color(Color32::from_gray(0xA0)),
+                                );
+                            });
+                        });
+                });
+        }
+
+        // 불러오는 중
+        if (self.v.loading && self.v.show_placeholder()) || self.v.opening {
+            egui::Area::new(Id::unique("loading"))
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .constrain_to(viewport)
+                .interactable(false)
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(Color32::from_black_alpha(0x99))
+                        .corner_radius(38.0)
+                        .inner_margin(Margin::same(16))
+                        .show(ui, |ui| {
+                            ui.add(egui::Spinner::new().size(44.0).color(Color32::WHITE));
+                        });
+                });
+        }
+
+        // 끌어다 놓기
+        let hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        if hovering_files {
+            let painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                Id::unique("drop"),
+            ));
+            painter.rect_filled(viewport, 0.0, Color32::from_black_alpha(0x80));
+            painter.rect_stroke(
+                viewport.shrink(8.0),
+                8.0,
+                Stroke::new(2.0, ACCENT),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                viewport.center(),
+                Align2::CENTER_CENTER,
+                "여기에 놓으면 엽니다",
+                FontId::proportional(20.0),
+                Color32::WHITE,
+            );
+        }
+    }
+
+    fn info_panel(&mut self, ctx: &egui::Context, viewport: Rect) {
+        let mut copied = None;
+        let items = self.v.info_items.clone();
+        egui::Area::new(Id::unique("info_panel"))
+            .fixed_pos(viewport.min + vec2(12.0, 12.0))
+            .constrain_to(viewport)
+            .show(ctx, |ui| {
+                Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(0x1B, 0x1B, 0x1E, 0xD9))
+                    .stroke(Stroke::new(1.0, Color32::from_white_alpha(0x30)))
+                    .corner_radius(10.0)
+                    .inner_margin(Margin {
+                        left: 14,
+                        right: 14,
+                        top: 4,
+                        bottom: 10,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_max_width(380.0);
+                        egui::ScrollArea::vertical()
+                            .max_height((viewport.height() - 140.0).max(120.0))
+                            .show(ui, |ui| {
+                                egui::Grid::new("info_grid")
+                                    .num_columns(2)
+                                    .spacing(vec2(12.0, 2.0))
+                                    .show(ui, |ui| {
+                                        for item in &items {
+                                            if item.is_header {
+                                                let text = RichText::new(&item.label)
+                                                    .color(ACCENT)
+                                                    .size(12.0)
+                                                    .family(FontFamily::Name(
+                                                        platform::BOLD.into(),
+                                                    ));
+                                                let r = ui.add(egui::Label::new(text).sense(
+                                                    if item.is_copyable {
+                                                        Sense::click()
+                                                    } else {
+                                                        Sense::hover()
+                                                    },
+                                                ));
+                                                if item.is_copyable {
+                                                    if r.clicked() {
+                                                        copied = Some(item.clone());
+                                                    }
+                                                    r.on_hover_text(
+                                                        "클릭하면 메타 정보 전체를 복사합니다",
+                                                    );
+                                                }
+                                                ui.label("");
+                                                ui.end_row();
+                                                continue;
+                                            }
+                                            ui.label(
+                                                RichText::new(&item.label)
+                                                    .size(12.0)
+                                                    .color(Color32::from_gray(0xA8)),
+                                            );
+                                            let value = RichText::new(&item.value)
+                                                .size(12.0)
+                                                .color(Color32::from_gray(0xED));
+                                            let r = ui.add(egui::Label::new(value).wrap().sense(
+                                                if item.is_copyable {
+                                                    Sense::click()
+                                                } else {
+                                                    Sense::hover()
+                                                },
+                                            ));
+                                            if item.is_copyable {
+                                                if r.clicked() {
+                                                    copied = Some(item.clone());
+                                                }
+                                                r.on_hover_text("클릭하면 복사합니다");
+                                            }
+                                            ui.end_row();
+                                        }
+                                    });
+                            });
+                    });
+            });
+        if let Some(item) = copied
+            && let Some(text) = info::metadata_copy_text(&items, &item)
+        {
+            ctx.copy_text(text);
+            self.v.show_osd(if item.is_header {
+                "메타 정보 전체를 클립보드에 복사했습니다.".to_owned()
+            } else {
+                format!("'{}' 을(를) 클립보드에 복사했습니다.", item.label)
+            });
+        }
+    }
+}
+
+impl eframe::App for App {
+    /// 작업 결과 반영 · 타이머(애니메이션 · 슬라이드쇼 · 지연 렌더링). 창이 가려져 그리지 않을 때도 불린다.
+    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.v.update();
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // 대화 상자 · 메뉴가 열려 있으면 키는 그쪽이 쓴다 (메인 창 단축키를 실행하지 않는다).
+        if self.dialog.is_some() || egui::Popup::is_any_open(ctx) {
+            self.gate.reset();
+            return;
+        }
+        // egui 가 Tab · 화살표를 포커스 이동에 쓰지 않도록 키 이벤트를 가져온다.
+        let mut keys = Vec::new();
+        raw.events.retain(|e| match e {
+            Event::Key { .. } => {
+                keys.push(e.clone());
+                false
+            }
+            _ => true,
+        });
+        self.keys.extend(keys);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if !self.started {
+            self.started = true;
+            if self.window.is_none() {
+                self.window = platform::window_id(frame);
+            }
+            if let Some(path) = self.start_path.take() {
+                self.v.open_path(path);
+            }
+        }
+
+        // 끌어다 놓은 파일 · 폴더
+        let dropped = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .first()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+        });
+        if let Some(path) = dropped {
+            self.dialog = None;
+            self.v.open_path(path);
+        }
+
+        self.handle_keys(&ctx);
+        self.track_window(&ctx);
+
+        let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        let screen = ctx.content_rect();
+        let d = self.v.settings().display.clone();
+        let top_pinned = d.top_bar_pinned && !fullscreen;
+        let near_top =
+            pointer.is_some_and(|p| p.y <= screen.min.y + MIN_REVEAL_ZONE.max(self.top_bar_height));
+        let near_bottom = pointer.is_some_and(|p| {
+            p.y >= screen.max.y - MIN_REVEAL_ZONE || self.bottom_bar_rect.expand(8.0).contains(p)
+        });
+        let menu_open = egui::Popup::is_any_open(&ctx) || self.open_menu.is_some();
+
+        if top_pinned {
+            let r = egui::Panel::top("top_bar").show(ui, |ui| self.menu_bar(ui));
+            self.top_bar_height = r.response.rect.height();
+        }
+
+        egui::CentralPanel::default()
+            .frame(Frame::NONE)
+            .show(ui, |ui| self.viewport_ui(ui));
+        let viewport = self.v.viewport;
+
+        if !top_pinned && (near_top || menu_open) {
+            let r = egui::Area::new(Id::unique("top_overlay"))
+                .fixed_pos(screen.min)
+                .order(egui::Order::Foreground)
+                .show(&ctx, |ui| {
+                    Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(0x1B, 0x1B, 0x1E, 0xE6))
+                        .inner_margin(Margin::symmetric(8, 4))
+                        .show(ui, |ui| {
+                            ui.set_width(screen.width() - 16.0);
+                            self.menu_bar(ui);
+                        });
+                });
+            self.top_bar_height = r.response.rect.height();
+        } else if !top_pinned {
+            self.top_bar_height = 0.0;
+        }
+
+        let bottom_visible = (d.bottom_bar_pinned && !fullscreen) || near_bottom;
+        if bottom_visible && (self.v.source.is_some() || d.bottom_bar_pinned) {
+            self.bottom_bar(&ctx, viewport);
+        } else {
+            self.bottom_bar_rect = Rect::NOTHING;
+        }
+
+        self.overlays(&ctx, viewport);
+
+        // 대화 상자
+        if let Some(dialog) = &mut self.dialog {
+            match dialogs::show(&ctx, dialog, &self.v, self.is_mac) {
+                dialogs::Outcome::Open => {}
+                dialogs::Outcome::Close => self.dialog = None,
+                dialogs::Outcome::ApplySettings(settings) => {
+                    self.dialog = None;
+                    self.v.apply_settings(*settings);
+                }
+                dialogs::Outcome::GoTo(index) => {
+                    self.dialog = None;
+                    self.v.go_to(index, true);
+                }
+            }
+        }
+
+        if self.v.title != self.last_title {
+            self.last_title = self.v.title.clone();
+            ctx.send_viewport_cmd(ViewportCommand::Title(self.last_title.clone()));
+        }
+
+        self.autosave(&ctx);
+
+        // 네이티브 대화 상자는 프레임을 다 그린 뒤에 띄운다.
+        self.run_deferred();
+        self.run_confirm();
+    }
+
+    fn on_exit(&mut self) {
+        let _ = self.v.store.save();
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        self.background_color().to_normalized_gamma_f32()
+    }
+}
+
+fn toggle_fullscreen(ctx: &egui::Context) {
+    let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
+}
+
+fn open_if(ctx: &egui::Context, response: &egui::Response, open: bool) {
+    if open {
+        egui::Popup::open_id(ctx, egui::Popup::default_response_id(response));
+        ctx.request_repaint();
+    }
+}
+
+fn item(ui: &mut Ui, label: &str, shortcut: &str) -> bool {
+    ui.add(egui::Button::new(label).shortcut_text(shortcut))
+        .clicked()
+}
+
+fn bubble_frame() -> Frame {
+    Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(0x20, 0x20, 0x22, 0xD0))
+        .stroke(Stroke::new(1.0, Color32::from_white_alpha(0x30)))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(Margin::symmetric(10, 6))
+}
+
+fn unit_uv() -> Rect {
+    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
+}
+
+/// 화면 픽셀 경계에 맞춘다 (이미지가 흐려지지 않게).
+fn snap(p: Pos2, ppp: f32) -> Pos2 {
+    pos2((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp)
+}
+
+fn fit_size(size: Vec2, bounds: Vec2) -> Vec2 {
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return bounds;
+    }
+    let scale = (bounds.x / size.x).min(bounds.y / size.y).min(1.0);
+    size * scale
+}

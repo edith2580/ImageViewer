@@ -10,6 +10,7 @@ C# (.NET 10 · Avalonia) ImageViewer 를 Rust 로 옮기는 작업 공간이다.
 | `iv-sources` | 폴더 · ZIP/CBZ(CP949 파일명) · TAR/CBT · 7z/CB7(솔리드 블록 한 번 읽기) · RAR/CBR(RAR4 · RAR5, 분할 · SFX) 이미지 소스와 항목 캐시 | `Services/ImageSources/*` |
 | `iv-color` | lcms2 색 변환(RGB · CMYK, 프로필 캐시 · 병렬), 출력 프로필(sRGB · Display P3 · Adobe RGB · 모니터 ICC), 색 관리 상태 문구, Windows 모니터 프로필 · HDR/고급 색 감지 | `Services/Color/*` |
 | `iv-decode` | 형식 판별 · 디코딩(픽셀 한도, JPEG 축소 디코딩, EXIF 방향, CMYK, 다중 페이지 TIFF) · GIF/WebP 애니메이션 · EXIF/메타 정보(텍스트 · IPTC · XMP) · 필터 · 화면용 렌더링 · 디코딩/렌더 캐시와 대기열 · 썸네일 | `ImageLoaderService`, `ImageRenderService`, `ImageFilterService`, `ThumbnailService`, `AnimationSource`, `ExifReader`, `MetadataReader`, `PriorityGate`, `SharedWork` |
+| `iv-app` | 실행 파일 `imageviewer` — egui/eframe(wgpu) UI: 뷰포트 · 타일 텍스처 · 상단 메뉴 · 하단 바와 썸네일 줄 · 정보 패널 · OSD · 애니메이션 재생 · 코믹 뷰어 · 슬라이드쇼 · 단축키 · 설정/이미지 목록/단축키/정보 창 · 휴지통 삭제 | `MainWindow`, `MainViewModel`, `KeyboardShortcuts`, `KeyUpActionGate`, `WheelStepFilter`, `Views/*` |
 | `iv-update` | 릴리스 JSON · 버전 · `SHA256SUMS.txt` · ECDSA P-256 서명 검증 (C# 판과 같은 키 · 형식) | `Services/Updates/UpdateService` |
 
 ## 빌드 · 테스트
@@ -18,13 +19,16 @@ C# (.NET 10 · Avalonia) ImageViewer 를 Rust 로 옮기는 작업 공간이다.
 cd rust
 cargo build
 cargo test
+cargo run -p iv-app -- <이미지 · 폴더 · 압축 파일>
 ```
+
+환경 변수 `IMAGEVIEWER_SETTINGS` 로 설정 파일 위치를 바꿀 수 있다 (기본 위치는 C# 판과 같은 파일이므로, 시험 실행이 실제 설정을 덮어쓰지 않게 할 때 쓴다).
 
 ## 단계
 
 1. **헤드리스 기반** — 위 세 크레이트 (완료)
 2. **디코딩** — 디코딩 · 썸네일 · 애니메이션 · 메타데이터 · ICC 색 관리 · RAR (완료)
-3. UI (egui / eframe). v1.1.10 의 Wayland 대화상자 단축키 처리(KeyDown 에서 예약, KeyUp 에서 실행)를 함께 옮긴다.
+3. **UI** — egui / eframe(wgpu) MVP. v1.1.10 의 Wayland 대화상자 단축키 처리(KeyDown 에서 예약, KeyUp 에서 실행) 포함 (완료, 아래 남은 차이 참고)
 4. OS 연동: 명령줄, 탐색기 메뉴 · 기본 앱, 폴더 감시, 로그
 5. 업데이트 다운로드 · 설치, 패키징(NSIS · dmg · AppImage), release.yml
 6. C# 판과 동등성 · 속도 검증, 전환
@@ -65,6 +69,16 @@ C# 판의 Magick.NET 대신 순수 Rust 디코더를 쓴다 (네이티브 빌드
 - 프로필 없는 CMYK 는 단순 공식으로 바꾼다 (C# 판은 US Web Coated SWOP 프로필). CMYK ICC 가 있으면 lcms2 로 정확히 바꾼다.
 - AVIF: 포함된 ICC 프로필 · EXIF 와 irot/imir 회전을 아직 반영하지 않는다.
 - PSD 의 ICC · 메타 정보, RAW 의 색 프로필은 읽지 않는다.
-- 모니터 프로필은 Windows 만 읽는다 (macOS · Linux 는 3단계에서 창과 함께).
+- 모니터 프로필은 Windows 만 읽는다.
 - RAR4 압축 항목은 실제 WinRAR 로 만든 CBR 로 확인이 더 필요하다 (테스트는 저장 방식 RAR4 와 RAR5 를 만든다).
-- C# 은 async, Rust 판은 스레드 + `CancelToken`. 대기열 · 공유 디코딩 동작은 같다. 비동기 연결은 3단계 UI 에서 정한다.
+- C# 은 async, Rust 판은 스레드 + `CancelToken`. 대기열 · 공유 디코딩 동작은 같다. UI 는 작업 스레드 결과를 채널로 받는다.
+
+## 3단계(UI)에서 남은 차이 · 할 일
+
+- 창 테두리는 OS 기본 장식을 쓴다 (C# 판의 직접 그린 타이틀바 · 막대 자동 숨김은 아직 없다).
+- 폴더 감시(새 파일 · 삭제 반영)는 4단계에서 한다.
+- 모니터 색 프로필: Windows 는 창이 있는 모니터를 다시 읽는다. macOS · Linux 는 sRGB 로 둔다.
+- 코믹 뷰어 썸네일 줄은 쌍 묶음 없이 낱장으로 보여 주고 현재 펼침의 두 장을 강조한다.
+- 양면 판정은 디코딩한 크기로 한다 (C# 판의 헤더 크기 미리 읽기는 없다).
+- 업데이트 확인 UI · 셸 등록은 4 · 5단계에서 한다.
+- 창이 가려져 있어도 애니메이션 · 슬라이드쇼 타이머는 `App::logic` 에서 계속 돈다.

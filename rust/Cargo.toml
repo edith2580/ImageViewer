@@ -6,6 +6,7 @@ members = [
     "crates/iv-decode",
     "crates/iv-sources",
     "crates/iv-update",
+    "crates/iv-app",
 ]
 
 [workspace.package]
