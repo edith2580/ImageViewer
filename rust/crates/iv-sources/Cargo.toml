@@ -12,6 +12,8 @@ zip = { version = "9", default-features = false, features = ["deflate", "deflate
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["bzip2", "ppmd", "deflate"] }
 tar = { version = "0.4", default-features = false }
 encoding_rs = "0.8"
+# libarchive 의 RAR 리더를 옮긴 것 (BSD-2). UnRAR 라이선스 코드는 쓰지 않는다.
+rar-reader = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Globalization"] }
@@ -21,3 +23,5 @@ tempfile = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tar = { version = "0.4", default-features = false }
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["bzip2", "ppmd", "deflate", "compress"] }
+# 테스트용 RAR 파일을 만드는 데만 쓴다 (배포물에 들어가지 않는다).
+rars = { version = "0.13", default-features = false, features = ["write", "encryption"] }

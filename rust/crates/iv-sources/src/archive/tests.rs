@@ -337,16 +337,162 @@ fn existing_7z_test_data_from_the_csharp_suite_is_readable() {
     }
 }
 
+fn write_rar(path: &Path, version: rars::ArchiveVersion, solid: bool, files: &[(String, Vec<u8>)]) {
+    // RAR 4 는 저장(무압축) 방식으로 만든다: rars 가 LZ 로 압축한 RAR 4 첫 항목은
+    // bsdtar(libarchive 3.8.9)도 rar-reader 와 똑같이 "손상"으로 읽어, 쓰는 쪽 문제로 본다.
+    // (솔리드는 저장 방식으로 만들 수 없으므로 압축하고, 첫 항목은 읽지 않는다)
+    let store = version == rars::ArchiveVersion::Rar29 && !solid;
+    let mut builder = rars::Builder::new(version).solid(solid).store(store);
+    for (name, data) in files {
+        builder
+            .add_bytes(name.as_bytes().to_vec(), data.clone(), None, None)
+            .unwrap();
+    }
+    std::fs::write(path, builder.to_bytes().unwrap()).unwrap();
+}
+
+fn numbered_files(count: usize, len: usize) -> Vec<(String, Vec<u8>)> {
+    (0..count)
+        .map(|i| (format!("pages/{i:03}.jpg"), content(i, len)))
+        .collect()
+}
+
 #[test]
-fn rar_reports_that_support_is_pending() {
+fn rar5_lists_and_reads_entries() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("book.cbr");
-    std::fs::write(&path, b"Rar!\x1A\x07\x01\x00 not really").unwrap();
+    let mut files = numbered_files(5, 3000);
+    files.push(("readme.txt".into(), b"hello".to_vec()));
+    files.push(("__MACOSX/pages/._000.jpg".into(), vec![1; 10]));
+    write_rar(&path, rars::ArchiveVersion::Rar50, false, &files);
+
+    let source = ArchiveSource::new(&path, 512 * MB);
+    let list = source.list_images(&CancelToken::none()).unwrap();
+    assert_eq!(list.len(), 5);
+    assert_eq!(source.archive_kind(), Some((ArchiveKind::Rar, false)));
+    for (i, image) in list.iter().enumerate() {
+        assert_eq!(image.entry_path.as_deref(), Some(files[i].0.as_str()));
+        assert_eq!(read(&source, image), files[i].1);
+    }
+}
+
+#[test]
+fn rar4_non_solid_is_read_in_any_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.rar");
+    let files = numbered_files(4, 5000);
+    write_rar(&path, rars::ArchiveVersion::Rar29, false, &files);
+
+    let source = ArchiveSource::new(&path, 512 * MB);
+    let list = source.list_images(&CancelToken::none()).unwrap();
+    assert_eq!(list.len(), 4);
+    for i in [3, 0, 2, 1] {
+        assert_eq!(read(&source, &list[i]), files[i].1);
+    }
+}
+
+#[test]
+fn rar4_solid_marks_continuing_entries_unsupported() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("solid4.rar");
+    let files = numbered_files(3, 4000);
+    write_rar(&path, rars::ArchiveVersion::Rar29, true, &files);
+
+    let source = ArchiveSource::new(&path, 512 * MB);
+    let list = source.list_images(&CancelToken::none()).unwrap();
+    assert_eq!(list.len(), 3);
+    assert!(list[0].is_supported);
+    assert!(!list[1].is_supported);
+    assert!(
+        list[1]
+            .unsupported_reason
+            .as_deref()
+            .unwrap()
+            .contains("RAR 4 솔리드")
+    );
+    let err = source
+        .open_image(&list[2], &CancelToken::none())
+        .err()
+        .unwrap();
+    assert!(err.message().contains("RAR 4 솔리드"));
+}
+
+#[test]
+fn solid_rar5_is_decoded_once_when_reading_forward() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("solid5.cbr");
+    let files = numbered_files(30, 20_000);
+    write_rar(&path, rars::ArchiveVersion::Rar50, true, &files);
+
+    let source = ArchiveSource::new(&path, 512 * MB);
+    let list = source.list_images(&CancelToken::none()).unwrap();
+    assert_eq!(list.len(), 30);
+    for (i, image) in list.iter().enumerate() {
+        assert_eq!(read(&source, image), files[i].1, "{i}");
+    }
+    assert_eq!(source.restarts(), 1);
+
+    // 건너뛰어 읽어도 지나간 이미지는 캐시에 담겨 다시 풀지 않는다.
+    let source = ArchiveSource::new(&path, 512 * MB);
+    let list = source.list_images(&CancelToken::none()).unwrap();
+    assert_eq!(read(&source, &list[20]), files[20].1);
+    assert_eq!(read(&source, &list[5]), files[5].1);
+    assert_eq!(read(&source, &list[25]), files[25].1);
+    assert_eq!(source.restarts(), 1);
+}
+
+#[test]
+fn solid_rar5_restarts_only_for_evicted_earlier_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("solid5.rar");
+    let files = numbered_files(10, 100_000);
+    write_rar(&path, rars::ArchiveVersion::Rar50, true, &files);
+
+    // 캐시를 항목 2개 크기로 줄여, 앞쪽 이미지가 밀려나게 한다.
+    let source = ArchiveSource::with_cache_size(&path, 512 * MB, 250_000);
+    let list = source.list_images(&CancelToken::none()).unwrap();
+    assert_eq!(read(&source, &list[9]), files[9].1);
+    assert_eq!(source.restarts(), 1);
+    assert_eq!(read(&source, &list[0]), files[0].1);
+    assert_eq!(source.restarts(), 2);
+}
+
+#[test]
+fn encrypted_rar_entries_are_listed_as_unsupported() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("locked.rar");
+    let mut builder =
+        rars::Builder::new(rars::ArchiveVersion::Rar50).password(Some(b"pw".to_vec()));
+    builder
+        .add_bytes(b"secret.png".to_vec(), content(1, 500), None, None)
+        .unwrap();
+    std::fs::write(&path, builder.to_bytes().unwrap()).unwrap();
+
+    let source = ArchiveSource::new(&path, MB);
+    let list = source.list_images(&CancelToken::none()).unwrap();
+    assert_eq!(list.len(), 1);
+    assert!(!list[0].is_supported);
+    let err = source
+        .open_image(&list[0], &CancelToken::none())
+        .err()
+        .unwrap();
+    assert_eq!(err.message(), MSG_ENTRY_ENCRYPTED);
+}
+
+#[test]
+fn damaged_rar_reports_a_user_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.cbr");
+    std::fs::write(&path, b"Rar!  not really").unwrap();
     let err = ArchiveSource::new(&path, MB)
         .list_images(&CancelToken::none())
         .err()
         .unwrap();
-    assert!(err.message().contains("RAR"));
+    assert!(
+        err.message().contains("압축 파일을 열 수 없습니다"),
+        "{}",
+        err.message()
+    );
 }
 
 #[test]

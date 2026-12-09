@@ -108,7 +108,7 @@ impl Backend for TarBackend {
                 key,
                 size,
                 modified,
-                encrypted: false,
+                unsupported: None,
             });
         }
         Ok(list)

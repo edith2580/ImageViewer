@@ -78,7 +78,7 @@ impl Backend for ZipBackend {
                 key,
                 size: file.size(),
                 modified,
-                encrypted: file.encrypted(),
+                unsupported: file.encrypted().then_some(MSG_ENTRY_ENCRYPTED),
             });
         }
         Ok(list)

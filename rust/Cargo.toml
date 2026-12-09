@@ -1,10 +1,24 @@
 [workspace]
 resolver = "3"
-members = ["crates/iv-core", "crates/iv-sources", "crates/iv-update"]
+members = [
+    "crates/iv-core",
+    "crates/iv-color",
+    "crates/iv-decode",
+    "crates/iv-sources",
+    "crates/iv-update",
+]
 
 [workspace.package]
-version = "1.1.9"
+version = "1.1.10"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/edith2580/ImageViewer"
-rust-version = "1.90"
+rust-version = "1.98"
+
+# nasm 없이 빌드되도록 rav1d 어셈블리를 끈 판 (vendor/avif-decode/README.vendor.md).
+[patch.crates-io]
+avif-decode = { path = "vendor/avif-decode" }
+
+# 디코더는 디버그 빌드에서도 최적화한다 (테스트가 큰 이미지를 다룬다).
+[profile.dev.package."*"]
+opt-level = 2

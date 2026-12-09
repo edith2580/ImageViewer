@@ -1,0 +1,23 @@
+[package]
+name = "iv-color"
+description = "Display color management: output profiles, ICC transforms and the monitor profile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+iv-core = { path = "../iv-core" }
+# Little CMS (C, cc 로 함께 빌드된다). ImageMagick 의 색 변환과 같은 엔진이다.
+lcms2 = "6"
+sha2 = "0.11"
+rayon = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_ColorSystem",
+    "Win32_Devices_Display",
+] }

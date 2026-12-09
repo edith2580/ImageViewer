@@ -110,7 +110,10 @@ impl Backend for SevenZipBackend {
                 key,
                 size: entry.size,
                 modified: to_timestamp(entry),
-                encrypted: self.archive.is_file_encrypted(i),
+                unsupported: self
+                    .archive
+                    .is_file_encrypted(i)
+                    .then_some(MSG_ENTRY_ENCRYPTED),
             });
         }
         Ok(list)

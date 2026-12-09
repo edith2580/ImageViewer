@@ -5,8 +5,9 @@
 //!   (솔리드 [`SOLID_CACHE_BYTES`], 그 외 [`ARCHIVE_CACHE_BYTES`]).
 //! - 캐시에 있는 이미지는 압축 파일 잠금을 기다리지 않고 바로 돌려준다 (썸네일을 만드는 중에도 지금 볼 이미지가 기다리지 않게).
 //! - 솔리드 7z 는 블록을 한 번만 앞으로 읽으며 지나가는 이미지를 캐시에 담는다 ([`sevenz`]).
-//! - RAR 은 2단계에서 libarchive 로 추가한다 (UnRAR 라이선스가 GPL 과 맞지 않음). 지금은 안내 메시지를 낸다.
+//! - RAR 은 libarchive 의 RAR 리더를 Rust 로 옮긴 `rar-reader` 로 읽는다 (UnRAR 라이선스는 GPL 과 맞지 않음, [`rar_backend`]).
 
+mod rar_backend;
 mod sevenz;
 mod tar_backend;
 mod zip_backend;
@@ -53,8 +54,6 @@ const MSG_ENTRY_ENCRYPTED: &str = "암호로 보호된 압축 파일 항목은 �
 const MSG_OPEN_FAILED: &str =
     "압축 파일을 열 수 없습니다. 손상되었거나 지원하지 않는 형식입니다. (ZIP · 7z · RAR · TAR)";
 const MSG_TOO_LARGE: &str = "압축 파일 항목의 압축 해제 크기가 허용 한도를 초과했습니다.";
-const MSG_RAR_PENDING: &str =
-    "RAR · CBR 압축 파일은 Rust 판에서 아직 지원하지 않습니다. (2단계에서 추가 예정)";
 
 /// 헤더에 적힌 크기로 정하는 버퍼 초기 크기 (최대 [`MAX_INITIAL_CAPACITY`]). 크기를 모르면(음수) 0.
 pub fn initial_capacity(declared_size: i64, max_entry_bytes: u64) -> usize {
@@ -146,7 +145,8 @@ pub(crate) struct RawEntry {
     pub key: String,
     pub size: u64,
     pub modified: Option<Timestamp>,
-    pub encrypted: bool,
+    /// 읽을 수 없는 항목이면 그 이유 (암호 · 지원하지 않는 압축 방식).
+    pub unsupported: Option<&'static str>,
 }
 
 /// 항목을 읽을 때 형식별 구현에 넘기는 정보.
@@ -278,8 +278,8 @@ impl ArchiveSource {
                 entry.size,
                 entry.modified,
             );
-            if entry.encrypted {
-                info = info.unsupported(MSG_ENTRY_ENCRYPTED);
+            if let Some(reason) = entry.unsupported {
+                info = info.unsupported(reason);
             } else if entry.size > self.max_entry_bytes {
                 info = info.unsupported(format!(
                     "압축 파일 항목이 너무 큽니다 ({}).",
@@ -293,7 +293,7 @@ impl ArchiveSource {
         state.wanted = Arc::new(
             entries
                 .values()
-                .filter(|e| !e.encrypted && e.size <= self.max_entry_bytes)
+                .filter(|e| e.unsupported.is_none() && e.size <= self.max_entry_bytes)
                 .map(|e| e.key.clone())
                 .collect(),
         );
@@ -355,8 +355,8 @@ impl ImageSource for ArchiveSource {
             .and_then(|e| e.get(key))
             .cloned()
             .ok_or_else(|| SourceError::user(MSG_ENTRY_NOT_FOUND))?;
-        if entry.encrypted {
-            return Err(SourceError::user(MSG_ENTRY_ENCRYPTED));
+        if let Some(reason) = entry.unsupported {
+            return Err(SourceError::user(reason));
         }
 
         let cache = self.cache.get().expect("cache is created on open").clone();
@@ -426,7 +426,7 @@ fn open_backend(path: &Path) -> Result<(ArchiveKind, Box<dyn Backend>)> {
         ArchiveKind::Zip => Box::new(zip_backend::ZipBackend::open(path)?),
         ArchiveKind::Tar => Box::new(tar_backend::TarBackend::open(path)?),
         ArchiveKind::SevenZip => Box::new(sevenz::SevenZipBackend::open(path)?),
-        ArchiveKind::Rar => return Err(SourceError::user(MSG_RAR_PENDING)),
+        ArchiveKind::Rar => Box::new(rar_backend::RarBackend::open(path)?),
     };
     Ok((kind, backend))
 }
