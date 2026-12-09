@@ -8,7 +8,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 static NANUM_REGULAR: &[u8] = include_bytes!("../assets/fonts/NanumGothic-Regular.ttf");
 static NANUM_BOLD: &[u8] = include_bytes!("../assets/fonts/NanumGothic-Bold.ttf");
-static ICON_PNG: &[u8] = include_bytes!("../assets/ImageViewer.png");
+pub static ICON_PNG: &[u8] = include_bytes!("../assets/ImageViewer.png");
 
 /// 굵은 글꼴 계열 이름.
 pub const BOLD: &str = "bold";

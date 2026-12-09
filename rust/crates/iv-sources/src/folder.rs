@@ -1,5 +1,5 @@
 //! 일반 폴더의 이미지 파일 (하위 폴더 제외) (C# `FolderImageSource`).
-//! 폴더 감시(FileSystemWatcher)는 4단계(OS 연동)에서 `notify` 로 옮긴다.
+//! 폴더 감시는 iv-app 이 `notify` 로 한다 (`watch.rs`).
 
 use std::fs::{self, File};
 use std::io::ErrorKind;

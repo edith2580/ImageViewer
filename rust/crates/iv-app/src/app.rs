@@ -1,6 +1,7 @@
 //! 메인 창 (C# `MainWindow`): 상단 메뉴 바, 이미지 영역, 하단 바(썸네일), 정보 패널 · OSD 등 겹쳐 그리는 요소,
 //! 키보드 · 마우스 입력.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -15,10 +16,12 @@ use iv_core::{
     ColorManagementMode, ComicReadingDirection, DisplayMode, ImageFilter, MouseWheelAction,
     SlideShowMode, ViewerBackground,
 };
+use iv_shell::ShellIntegration;
 
 use crate::dialogs::{self, Dialog};
 use crate::info;
 use crate::keyboard::{self, DeferredDialogAction, KeyUpActionGate, Mods, ShortcutAction, TopMenu};
+use crate::message_box::{MessageAction, MessageBox};
 use crate::platform;
 use crate::titlebar;
 use crate::viewer::{PendingConfirm, Thumb, Viewer};
@@ -56,6 +59,12 @@ pub struct App {
     bottom_bar_rect: Rect,
     last_title: String,
     start_path: Option<PathBuf>,
+    /// 탐색기 메뉴 · 기본 앱 · 데스크톱 엔트리 등록.
+    shell: ShellIntegration,
+    /// 설정 창에서 누른 셸 연동 버튼 (프레임 뒤에 실행한다).
+    shell_action: Option<dialogs::ShellAction>,
+    /// 알림 · 확인 상자 (앞의 것부터 하나씩 보여 준다).
+    messages: VecDeque<MessageBox>,
     started: bool,
     checker: Option<TextureHandle>,
     window: Option<isize>,
@@ -80,6 +89,7 @@ impl App {
         cc: &eframe::CreationContext<'_>,
         store: SettingsStore,
         start_path: Option<PathBuf>,
+        start_error: Option<String>,
     ) -> Self {
         let ctx = cc.egui_ctx.clone();
         platform::install_fonts(&ctx);
@@ -103,6 +113,9 @@ impl App {
             bottom_bar_rect: Rect::NOTHING,
             last_title: String::new(),
             start_path,
+            shell: ShellIntegration::new(platform::ICON_PNG),
+            shell_action: None,
+            messages: start_error.map(MessageBox::info).into_iter().collect(),
             started: false,
             checker: None,
             window,
@@ -250,7 +263,8 @@ impl App {
             }
             DeferredDialogAction::DeleteFile => self.v.request_delete(),
             DeferredDialogAction::OpenSettings => {
-                self.dialog = Some(Dialog::settings(self.v.settings().clone()));
+                let registered = self.shell.is_registered();
+                self.dialog = Some(Dialog::settings(self.v.settings().clone(), registered));
             }
             DeferredDialogAction::OpenFile => {
                 let mut extensions: Vec<&str> = iv_core::format::SUPPORTED_EXTENSIONS.to_vec();
@@ -273,6 +287,101 @@ impl App {
         }
     }
 
+    /// 설정 창의 셸 연동 버튼 (C# `SettingsViewModel` 의 등록 · 제거 · 기본 앱 설정).
+    fn run_shell_action(&mut self) {
+        use dialogs::ShellAction;
+        let Some(action) = self.shell_action.take() else {
+            return;
+        };
+        match action {
+            ShellAction::Register => {
+                let prompt = if cfg!(target_os = "linux") {
+                    "현재 사용자의 데스크톱 엔트리(~/.local/share/applications/ImageViewer.desktop)를 등록합니다.\n\
+                     파일 관리자의 '다른 프로그램으로 열기' 권장 목록과 앱 런처에 ImageViewer가 표시됩니다.\n\n계속하시겠습니까?"
+                } else {
+                    "폴더 및 압축 파일의 탐색기 우클릭 메뉴에 'ImageViewer에서 보기'를 추가합니다.\n\
+                     (현재 사용자 레지스트리 HKCU\\Software\\Classes 에 등록)\n\n계속하시겠습니까?"
+                };
+                self.messages
+                    .push_back(MessageBox::confirm(prompt, MessageAction::RegisterShell));
+            }
+            ShellAction::Unregister => {
+                if let Err(e) = self.shell.unregister() {
+                    self.messages
+                        .push_back(MessageBox::error(format!("연동 제거에 실패했습니다.\n{e}")));
+                }
+                self.update_shell_state();
+            }
+            ShellAction::OpenDefaultApps => {
+                if self.shell.is_default_app_registered() {
+                    self.open_default_apps();
+                } else {
+                    self.messages.push_back(MessageBox::confirm(
+                        "ImageViewer 를 Windows 기본 앱 목록에 등록하고 [설정 > 앱 > 기본 앱] 을 엽니다.\n\
+                         열리는 화면에서 ImageViewer 를 기본값으로 설정하거나, .jpg · .png 등 형식별로 선택해 주세요.\n\
+                         (현재 사용자 레지스트리에 등록, 관리자 권한 불필요)\n\n계속하시겠습니까?",
+                        MessageAction::RegisterDefaultApp,
+                    ));
+                }
+            }
+        }
+    }
+
+    fn open_default_apps(&mut self) {
+        if let Err(e) = self.shell.open_default_apps_settings() {
+            self.messages.push_back(MessageBox::error(format!(
+                "Windows 기본 앱 설정을 열지 못했습니다.\n{e}"
+            )));
+        }
+    }
+
+    fn update_shell_state(&mut self) {
+        if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
+            dialog.shell_registered = self.shell.is_registered();
+        }
+    }
+
+    /// 맨 앞의 알림 · 확인 상자를 그리고, 닫히면 "예" 에 딸린 일을 실행한다.
+    fn show_messages(&mut self, ctx: &egui::Context) {
+        // 보기 동작에서 생긴 오류 메시지
+        for notice in self.v.notices.drain(..) {
+            self.messages.push_back(MessageBox::error(notice));
+        }
+        let Some(message) = self.messages.front_mut() else {
+            return;
+        };
+        let Some(yes) = message.show(ctx) else {
+            return;
+        };
+        let action = self.messages.pop_front().and_then(|m| m.action);
+        if yes && let Some(action) = action {
+            self.run_message_action(action);
+        }
+        if self.messages.is_empty() && self.v.slideshow_playing {
+            self.v.restart_slideshow_timer();
+        }
+        ctx.request_repaint();
+    }
+
+    fn run_message_action(&mut self, action: MessageAction) {
+        match action {
+            MessageAction::Delete { path, info } => self.v.delete_confirmed(&path, &info),
+            MessageAction::RegisterShell => {
+                if let Err(e) = self.shell.register() {
+                    self.messages
+                        .push_back(MessageBox::error(format!("연동 등록에 실패했습니다.\n{e}")));
+                }
+                self.update_shell_state();
+            }
+            MessageAction::RegisterDefaultApp => match self.shell.register_default_app() {
+                Ok(()) => self.open_default_apps(),
+                Err(e) => self.messages.push_back(MessageBox::error(format!(
+                    "기본 앱 목록에 등록하지 못했습니다.\n{e}"
+                ))),
+            },
+        }
+    }
+
     fn run_confirm(&mut self) {
         let Some(confirm) = self.v.pending_confirm.take() else {
             return;
@@ -283,22 +392,16 @@ impl App {
                     .parent()
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
-                let answer = rfd::MessageDialog::new()
-                    .set_level(rfd::MessageLevel::Warning)
-                    .set_title("휴지통으로 이동")
-                    .set_description(format!(
-                        "이 파일을 휴지통으로 옮길까요?\n\n{}\n{} · {}",
-                        info.name,
-                        iv_core::file_size::format(info.size as i64),
-                        folder
-                    ))
-                    .set_buttons(rfd::MessageButtons::YesNo)
-                    .show();
-                if answer == rfd::MessageDialogResult::Yes {
-                    self.v.delete_confirmed(&path, &info);
-                } else if self.v.slideshow_playing {
-                    self.v.restart_slideshow_timer();
-                }
+                let text = format!(
+                    "이 파일을 휴지통으로 옮길까요?\n\n{}\n{} · {}",
+                    info.name,
+                    iv_core::file_size::format(info.size as i64),
+                    folder
+                );
+                self.messages.push_back(MessageBox::confirm(
+                    text,
+                    MessageAction::Delete { path, info },
+                ));
             }
         }
     }
@@ -317,7 +420,7 @@ impl App {
         }
         self.save_due = None;
         if let Err(e) = self.v.store.save() {
-            eprintln!("설정을 저장하지 못했습니다: {e}");
+            log::warn!("설정을 저장하지 못했습니다: {e}");
         }
         self.saved_settings = self.v.settings().clone();
     }
@@ -1507,7 +1610,7 @@ impl eframe::App for App {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         // 대화 상자가 열려 있으면 키는 대화 상자가 쓴다 (메인 창 단축키를 실행하지 않는다).
-        if self.dialog.is_some() {
+        if self.dialog.is_some() || !self.messages.is_empty() {
             self.gate.reset();
             return;
         }
@@ -1555,7 +1658,7 @@ impl eframe::App for App {
         }
 
         // OS 장식이 없으므로 창 가장자리 크기 조절을 직접 처리한다.
-        if self.dialog.is_none() {
+        if self.dialog.is_none() && self.messages.is_empty() {
             titlebar::handle_resize(&ctx);
         }
 
@@ -1612,8 +1715,11 @@ impl eframe::App for App {
         self.overlays(&ctx, viewport);
 
         // 대화 상자
+        // 확인 상자가 위에 떠 있는 동안은 아래 대화 상자의 결과(Esc 로 닫기 등)를 쓰지 않는다.
+        let message_open = !self.messages.is_empty();
         if let Some(dialog) = &mut self.dialog {
             match dialogs::show(&ctx, dialog, &mut self.v, self.is_mac) {
+                _ if message_open => {}
                 dialogs::Outcome::Open => {}
                 dialogs::Outcome::Close => self.dialog = None,
                 dialogs::Outcome::ApplySettings(settings) => {
@@ -1624,6 +1730,7 @@ impl eframe::App for App {
                     self.dialog = None;
                     self.v.go_to(index, true);
                 }
+                dialogs::Outcome::Shell(action) => self.shell_action = Some(action),
             }
         }
 
@@ -1636,8 +1743,11 @@ impl eframe::App for App {
 
         // 네이티브 대화 상자는 프레임을 다 그린 뒤에 띄운다.
         let had_dialog = self.dialog.is_some();
+        self.run_shell_action();
         self.run_deferred();
         self.run_confirm();
+        self.show_messages(&ctx);
+        self.v.hold_refresh = self.dialog.is_some() || !self.messages.is_empty();
         if self.dialog.is_some() != had_dialog {
             // 창 안 대화 상자는 다음 프레임에 그려진다. 입력을 기다리지 않고 바로 다시 그린다.
             ctx.request_repaint();

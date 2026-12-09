@@ -14,7 +14,7 @@ use crate::viewer::{Thumb, Viewer};
 use crate::wheel;
 
 pub enum Dialog {
-    Settings(Box<ViewerSettings>),
+    Settings(Box<SettingsDialog>),
     ImageList(ImageList),
     Shortcuts,
     About,
@@ -25,11 +25,30 @@ pub enum Outcome {
     Close,
     ApplySettings(Box<ViewerSettings>),
     GoTo(usize),
+    /// 셸 연동 버튼: 대화 상자는 열어 둔 채 UI 가 프레임 뒤에 실행한다 (확인 창을 띄우므로).
+    Shell(ShellAction),
+}
+
+/// 설정 대화 상자: 고치는 중인 설정과 셸 연동 상태.
+pub struct SettingsDialog {
+    pub draft: ViewerSettings,
+    /// 탐색기 메뉴(Linux 는 데스크톱 엔트리)가 지금 실행 파일로 등록되어 있는지.
+    pub shell_registered: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellAction {
+    Register,
+    Unregister,
+    OpenDefaultApps,
 }
 
 impl Dialog {
-    pub fn settings(current: ViewerSettings) -> Self {
-        Self::Settings(Box::new(current))
+    pub fn settings(current: ViewerSettings, shell_registered: bool) -> Self {
+        Self::Settings(Box::new(SettingsDialog {
+            draft: current,
+            shell_registered,
+        }))
     }
 
     pub fn image_list(v: &Viewer) -> Self {
@@ -167,7 +186,7 @@ pub fn show(ctx: &Context, dialog: &mut Dialog, v: &mut Viewer, is_mac: bool) ->
         return Outcome::Close;
     }
     match dialog {
-        Dialog::Settings(draft) => settings(ctx, draft, v),
+        Dialog::Settings(dialog) => settings(ctx, dialog, v),
         Dialog::ImageList(list) => image_list(ctx, list, v),
         Dialog::Shortcuts => shortcuts(ctx),
         Dialog::About => about(ctx, v),
@@ -178,8 +197,10 @@ fn modal_frame(ctx: &Context) -> egui::Frame {
     egui::Frame::popup(&ctx.global_style()).inner_margin(16.0)
 }
 
-fn settings(ctx: &Context, draft: &mut ViewerSettings, v: &Viewer) -> Outcome {
+fn settings(ctx: &Context, dialog: &mut SettingsDialog, v: &Viewer) -> Outcome {
     let mut outcome = Outcome::Open;
+    let shell_registered = dialog.shell_registered;
+    let draft = &mut dialog.draft;
     let response = Modal::new(Id::unique("settings_dialog"))
         .frame(modal_frame(ctx))
         .show(ctx, |ui| {
@@ -292,9 +313,26 @@ fn settings(ctx: &Context, draft: &mut ViewerSettings, v: &Viewer) -> Outcome {
                         &mut draft.update.auto_check,
                         "시작할 때 새 버전 자동 확인 (하루 한 번)",
                     );
+
+                    if iv_shell::supports_shell_integration()
+                        && let Some(action) = shell_section(ui, shell_registered)
+                    {
+                        outcome = Outcome::Shell(action);
+                    }
                 });
             ui.add_space(12.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.horizontal(|ui| {
+                if cfg!(windows)
+                    && ui
+                        .button("기본 앱 설정...")
+                        .on_hover_text(
+                            "ImageViewer 를 Windows 기본 앱 목록에 등록하고 [설정 > 앱 > 기본 앱] 을 엽니다",
+                        )
+                        .clicked()
+                {
+                    outcome = Outcome::Shell(ShellAction::OpenDefaultApps);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if dialog_button(ui, "취소").clicked() {
                     outcome = Outcome::Close;
                 }
@@ -311,12 +349,53 @@ fn settings(ctx: &Context, draft: &mut ViewerSettings, v: &Viewer) -> Outcome {
                     settings.update = draft.update.clone();
                     outcome = Outcome::ApplySettings(Box::new(settings));
                 }
+                });
             });
         });
     if response.should_close() && matches!(outcome, Outcome::Open) {
         outcome = Outcome::Close;
     }
     outcome
+}
+
+/// 셸 연동 구역 (C# 설정 창의 "Windows 탐색기 연동" / "Linux 데스크톱 연동"). 누른 버튼을 돌려준다.
+fn shell_section(ui: &mut Ui, registered: bool) -> Option<ShellAction> {
+    let (title, description) = if cfg!(target_os = "linux") {
+        (
+            "Linux 데스크톱 연동 (연결 프로그램)",
+            "이미지 · 압축 파일 · 폴더의 '다른 프로그램으로 열기' 권장 목록과 앱 런처에 ImageViewer를 등록합니다. (~/.local/share/applications)",
+        )
+    } else {
+        (
+            "Windows 탐색기 연동",
+            "폴더와 압축 파일의 우클릭 메뉴에 'ImageViewer에서 보기'를 추가합니다. Windows 11 에서는 '추가 옵션 표시'(Shift+F10) 메뉴에 나타납니다.",
+        )
+    };
+    section(ui, title);
+    ui.label(RichText::new(description).color(Color32::from_gray(0xA0)));
+    let mut action = None;
+    ui.horizontal(|ui| {
+        ui.label(if registered {
+            "현재 사용자에 등록되어 있습니다."
+        } else {
+            "등록되어 있지 않습니다."
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui
+                .add(egui::Button::new("제거").min_size(vec2(70.0, 0.0)))
+                .clicked()
+            {
+                action = Some(ShellAction::Unregister);
+            }
+            if ui
+                .add(egui::Button::new("등록").min_size(vec2(70.0, 0.0)))
+                .clicked()
+            {
+                action = Some(ShellAction::Register);
+            }
+        });
+    });
+    action
 }
 
 fn section(ui: &mut egui::Ui, title: &str) {

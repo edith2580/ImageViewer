@@ -9,10 +9,12 @@
 //! - [`format`] · [`file_size`]: 지원 확장자 · 헤더 검사 · 크기 표기
 
 pub mod cancel;
+pub mod cmdline;
 pub mod comic;
 pub mod file_size;
 pub mod format;
 mod json_lenient;
+pub mod logging;
 pub mod lru;
 pub mod models;
 pub mod natural_sort;

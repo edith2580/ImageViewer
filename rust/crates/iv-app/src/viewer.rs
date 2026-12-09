@@ -25,6 +25,7 @@ use iv_sources::ImageSource;
 use crate::info::{self, ColorPanelInfo};
 use crate::playback::{self, Playback};
 use crate::texture::{PreparedImage, TiledTexture, texture_options};
+use crate::watch;
 
 /// OSD 표시 시간.
 const OSD_DURATION: Duration = Duration::from_millis(1800);
@@ -62,6 +63,8 @@ pub enum Msg {
         index: usize,
         image: Option<ColorImage>,
     },
+    /// 감시 중인 폴더에서 이미지 파일이 바뀌었다.
+    FolderChanged { generation: u64 },
     Refreshed {
         generation: u64,
         result: Result<Vec<ImageInfo>, String>,
@@ -205,6 +208,13 @@ pub struct Viewer {
     pub dialog_thumb_range: Option<std::ops::Range<usize>>,
 
     pub osd: Option<(String, Instant)>,
+    // 폴더 감시
+    watcher: Option<watch::FolderWatcher>,
+    watch_due: Option<Instant>,
+    /// 대화 상자가 열려 있는 동안 true (UI 가 매 프레임 알려 준다). 폴더 변경 반영 · 슬라이드쇼를 미룬다.
+    pub hold_refresh: bool,
+    /// UI 가 알림 상자로 보여 줄 오류 메시지.
+    pub notices: Vec<String>,
     pub pending_confirm: Option<PendingConfirm>,
     /// 창 제목이 바뀌었으면 UI 가 반영한다.
     pub title: String,
@@ -284,6 +294,10 @@ impl Viewer {
             thumb_pixel_size: 0,
             dialog_thumb_range: None,
             osd: None,
+            watcher: None,
+            watch_due: None,
+            hold_refresh: false,
+            notices: Vec::new(),
             pending_confirm: None,
             title: "ImageViewer".into(),
             store,
@@ -361,11 +375,9 @@ impl Viewer {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| path.display().to_string());
-                rfd::MessageDialog::new()
-                    .set_level(rfd::MessageLevel::Error)
-                    .set_title("ImageViewer")
-                    .set_description(format!("열 수 없습니다.\n\n{name}\n{message}"))
-                    .show();
+                log::warn!("열지 못했습니다: {}: {message}", path.display());
+                self.notices
+                    .push(format!("열 수 없습니다.\n\n{name}\n{message}"));
                 return;
             }
         };
@@ -394,6 +406,7 @@ impl Viewer {
         let count = images.len();
         let label = source.info().label();
         self.source = Some(source);
+        self.refresh_watcher();
         self.images = Arc::new(images);
         self.nav.reset(count, initial);
         self.wide = vec![false; count];
@@ -459,23 +472,176 @@ impl Viewer {
         });
     }
 
+    /// 이미지 목록을 다시 읽은 결과를 반영한다 (C# `RefreshSourceAsync`).
+    /// 현재 이미지는 그대로 두고, 지워졌으면 같은 위치의 이미지를, 내용이 바뀌었으면 다시 읽어 표시한다.
+    /// 바뀌지 않은 항목의 썸네일 · 캐시는 그대로 쓴다. `message` 가 있으면 변경 요약 대신 그것을 보여 준다.
     fn on_refreshed(&mut self, result: Result<Vec<ImageInfo>, String>, message: Option<String>) {
         let images = match result {
             Ok(images) => images,
             Err(e) => {
-                self.show_osd(e);
+                log::warn!("변경된 폴더를 다시 읽지 못했습니다: {e}");
                 return;
             }
         };
         let Some(source) = self.source.clone() else {
             return;
         };
-        let current = self.current_index().unwrap_or(0);
-        let index = current.min(images.len().saturating_sub(1));
-        self.set_source(source, images, index);
-        if let Some(message) = message {
-            self.show_osd(message);
+        let old = Arc::clone(&self.images);
+        let old_by_key: HashMap<String, usize> = old
+            .iter()
+            .enumerate()
+            .map(|(i, info)| (info.key(), i))
+            .collect();
+
+        // 바뀐 파일의 캐시를 버린다.
+        let mut any_modified = false;
+        for image in &images {
+            if let Some(&i) = old_by_key.get(&image.key())
+                && is_modified(&old[i], image)
+            {
+                any_modified = true;
+                self.loader.invalidate(image);
+                self.renderer.invalidate(image);
+            }
         }
+        // 이미 반영한 변경(뒤늦게 온 폴더 감시 이벤트 등)이면 아무것도 하지 않는다.
+        if !any_modified
+            && images.len() == old.len()
+            && images
+                .iter()
+                .zip(old.iter())
+                .all(|(a, b)| a.key() == b.key())
+        {
+            if let Some(message) = message {
+                self.show_osd(message);
+            }
+            return;
+        }
+
+        let previous = self.current_info().cloned();
+        let previous_index = self.current_index().unwrap_or(0);
+        let found = previous
+            .as_ref()
+            .and_then(|p| images.iter().position(|i| i.key() == p.key()));
+        let current_removed = previous.is_some() && found.is_none();
+        let current_modified = found.is_some_and(|i| {
+            previous
+                .as_ref()
+                .is_some_and(|p| is_modified(p, &images[i]))
+        });
+        let index = found.unwrap_or_else(|| previous_index.min(images.len().saturating_sub(1)));
+
+        // 바뀌지 않은 항목의 썸네일 · 양면 판정은 새 위치로 옮긴다 (진행 중인 요청은 버린다).
+        let new_index_of = |old_index: usize| -> Option<usize> {
+            let info = old.get(old_index)?;
+            let key = info.key();
+            images
+                .iter()
+                .position(|i| i.key() == key)
+                .filter(|&n| !is_modified(info, &images[n]))
+        };
+        let old_thumbs = std::mem::take(&mut self.thumbs);
+        self.thumbnails.cancel_all();
+        self.thumb_generation += 1;
+        for (old_index, thumb) in old_thumbs {
+            if matches!(thumb, Thumb::Ready(..))
+                && let Some(n) = new_index_of(old_index)
+            {
+                self.thumbs.insert(n, thumb);
+            }
+        }
+        let mut wide = vec![false; images.len()];
+        for (old_index, &w) in self.wide.iter().enumerate() {
+            if w && let Some(n) = new_index_of(old_index) {
+                wide[n] = true;
+            }
+        }
+
+        let old_count = old.len();
+        let count = images.len();
+        self.images = Arc::new(images);
+        self.nav.reset(count, index);
+        self.slideshow.reset_order();
+        self.wide = wide;
+        self.blanks.clear();
+        self.rebuild_spreads();
+
+        if count == 0 {
+            self.stop_slideshow(false);
+            self.cancel_work();
+            self.clear_current();
+            let label = source.info().label();
+            self.message = Some(format!("이 {label}에는 표시할 이미지가 없습니다."));
+            self.update_title();
+            self.show_osd(message.unwrap_or_else(|| "폴더에 이미지가 없습니다.".to_owned()));
+            return;
+        }
+        self.message = None;
+        if self.is_comic()
+            && let Some(start) = comic::spread_start(&self.spreads, index)
+        {
+            self.nav.move_to(start);
+        }
+        if current_removed || current_modified || self.decoded.is_none() {
+            self.load_current(current_removed);
+        } else {
+            self.update_title();
+        }
+
+        let summary = match count as i64 - old_count as i64 {
+            d if d > 0 => format!("폴더 변경: 이미지 {d}개 추가 (총 {}개)", group(count)),
+            d if d < 0 => format!("폴더 변경: 이미지 {}개 제거 (총 {}개)", -d, group(count)),
+            _ if current_modified => "현재 이미지가 변경되어 다시 읽었습니다.".to_owned(),
+            _ => format!("폴더 변경 반영 (총 {}개)", group(count)),
+        };
+        self.show_osd(message.unwrap_or(summary));
+    }
+
+    // ------------------------------------------------------------------
+    // 폴더 감시
+
+    /// 일반 폴더를 열었고 설정이 켜져 있으면 폴더를 감시한다 (하위 폴더 제외). 그 밖에는 감시를 멈춘다.
+    pub fn refresh_watcher(&mut self) {
+        self.watcher = None;
+        self.watch_due = None;
+        if !self.settings().navigation.watch_folder {
+            return;
+        }
+        let Some(folder) = self
+            .source
+            .as_ref()
+            .map(|s| s.info())
+            .filter(|i| i.source_type == iv_core::ImageSourceType::File)
+            .map(|i| i.path.clone())
+        else {
+            return;
+        };
+        let generation = self.source_generation;
+        let (tx, ctx) = self.send();
+        match watch::watch_folder(&folder, move || {
+            let _ = tx.send(Msg::FolderChanged { generation });
+            ctx.request_repaint();
+        }) {
+            Ok(watcher) => self.watcher = Some(watcher),
+            Err(e) => log::warn!("폴더 감시를 시작하지 못했습니다: {e}"),
+        }
+    }
+
+    /// 감시 이벤트를 잠시(0.7초) 모았다가 한 번에 목록을 다시 읽는다. 대화 상자가 열려 있으면 닫힐 때까지 미룬다.
+    fn tick_watch(&mut self, now: Instant) {
+        let Some(due) = self.watch_due else {
+            return;
+        };
+        if now < due {
+            self.ctx.request_repaint_after(due - now);
+            return;
+        }
+        if self.hold_refresh {
+            self.ctx.request_repaint_after(WATCH_DEBOUNCE);
+            return;
+        }
+        self.watch_due = None;
+        self.refresh_source(None);
     }
 
     // ------------------------------------------------------------------
@@ -490,6 +656,7 @@ impl Viewer {
         if self.osd.as_ref().is_some_and(|(_, until)| now >= *until) {
             self.osd = None;
         }
+        self.tick_watch(now);
         self.tick_slideshow(now);
         self.tick_animation(now);
         self.update_render(now);
@@ -556,6 +723,11 @@ impl Viewer {
             } => {
                 if generation == self.thumb_generation {
                     self.on_thumbnail(index, image);
+                }
+            }
+            Msg::FolderChanged { generation } => {
+                if generation == self.source_generation {
+                    self.watch_due = Some(Instant::now() + WATCH_DEBOUNCE);
                 }
             }
             Msg::Refreshed {
@@ -677,6 +849,7 @@ impl Viewer {
                 self.shown = None;
                 self.requested = None;
                 self.stop_animation();
+                log::warn!("이미지를 읽지 못했습니다: {name}: {}", e.message());
                 self.error = Some(format!("{name}\n\n{}", e.message()));
                 self.info_stale = false;
                 if let Some(info) = self.current_info().cloned() {
@@ -1016,6 +1189,7 @@ impl Viewer {
                     .current_info()
                     .map(|i| i.name.clone())
                     .unwrap_or_default();
+                log::warn!("표시용 변환 실패: {name}: {}", e.message());
                 self.error = Some(format!(
                     "{name}\n\n이미지를 표시용으로 변환하지 못했습니다. ({})",
                     e.message()
@@ -1566,6 +1740,10 @@ impl Viewer {
         if !self.slideshow_playing {
             return;
         }
+        // 대화 상자 · 확인 상자가 열려 있는 동안은 넘기지 않는다 (닫히면 UI 가 타이머를 다시 시작한다).
+        if self.hold_refresh {
+            return;
+        }
         if now < self.slideshow_due {
             self.ctx.request_repaint_after(self.slideshow_due - now);
             return;
@@ -1863,6 +2041,9 @@ impl Viewer {
         if old.thumbnail.size != new.thumbnail.size {
             self.reset_thumbnails();
         }
+        if old.navigation.watch_folder != new.navigation.watch_folder {
+            self.refresh_watcher();
+        }
         if let Err(e) = self.store.save() {
             self.show_osd(format!("설정을 저장하지 못했습니다: {e}"));
         }
@@ -1903,15 +2084,33 @@ impl Viewer {
         self.loader.invalidate(info);
         self.renderer.invalidate(info);
         if let Err(e) = trash::delete(path) {
-            rfd::MessageDialog::new()
-                .set_level(rfd::MessageLevel::Error)
-                .set_title("ImageViewer")
-                .set_description(format!("파일을 삭제하지 못했습니다.\n\n{}\n{e}", info.name))
-                .show();
+            log::warn!("휴지통으로 옮기지 못했습니다: {}: {e}", path.display());
+            self.notices
+                .push(format!("파일을 삭제하지 못했습니다.\n\n{}\n{e}", info.name));
             return;
         }
         self.refresh_source(Some(format!("휴지통으로 옮겼습니다: {}", info.name)));
     }
+}
+
+/// 폴더 감시 이벤트를 모으는 시간 (C# 판과 같음).
+const WATCH_DEBOUNCE: Duration = Duration::from_millis(700);
+
+fn is_modified(before: &ImageInfo, after: &ImageInfo) -> bool {
+    before.size != after.size || before.modified_at != after.modified_at
+}
+
+/// 천 단위 구분 (1,234).
+fn group(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn strip_reduced(key: &str) -> &str {
@@ -1930,5 +2129,5 @@ pub fn slideshow_mode_name(mode: SlideShowMode) -> &'static str {
 }
 
 fn tracing_error(message: &str) {
-    eprintln!("애니메이션 재생 실패: {message}");
+    log::warn!("애니메이션 재생 실패: {message}");
 }

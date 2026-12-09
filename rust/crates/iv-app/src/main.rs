@@ -1,6 +1,7 @@
 //! ImageViewer (Rust 판) 프로그램.
 //!
 //! 사용법: `imageviewer [경로]` — 경로는 폴더, 압축 파일(ZIP · 7z · RAR · TAR) 또는 이미지 파일.
+//! 설치 · 제거 프로그램은 `--register-shell` / `--unregister-shell` 로 탐색기 메뉴를 등록 · 제거한다 (창 없이 끝남).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -9,35 +10,90 @@ mod app;
 mod dialogs;
 mod info;
 mod keyboard;
+mod message_box;
 mod platform;
 mod playback;
 mod texture;
 mod titlebar;
 mod viewer;
+mod watch;
 mod wheel;
 
 use std::path::PathBuf;
 
+use iv_core::cmdline::{self, CommandLineOptions};
 use iv_core::settings::SettingsStore;
+use iv_shell::ShellIntegration;
 
-/// 명령행에서 첫 번째 경로 인수를 고른다 (셸 등록 옵션은 아직 지원하지 않는다).
-fn parse_path(args: impl Iterator<Item = String>) -> Option<PathBuf> {
-    args.filter(|a| !a.trim().is_empty())
-        .find(|a| {
-            let lower = a.trim().to_lowercase();
-            !matches!(
-                lower.as_str(),
-                "--register-shell" | "/register-shell" | "--unregister-shell" | "/unregister-shell"
-            )
-        })
-        .map(|a| {
-            let path = PathBuf::from(a.trim().trim_matches('"'));
-            std::path::absolute(&path).unwrap_or(path)
-        })
+/// 설치 · 제거 프로그램이 부르는 등록/해제 모드. 성공하면 0.
+fn run_shell_command(options: &CommandLineOptions) -> i32 {
+    let shell = ShellIntegration::new(platform::ICON_PNG);
+    let result = (|| {
+        if options.unregister_shell {
+            // 제거 프로그램이 실행한다: 탐색기 메뉴와 기본 앱 등록을 함께 지운다.
+            shell.unregister()?;
+            shell.unregister_default_app()?;
+        }
+        if options.register_shell {
+            shell.register()?;
+        }
+        std::io::Result::Ok(())
+    })();
+    match result {
+        Ok(()) => 0,
+        Err(e) => {
+            log::error!("셸 연동 명령 실패: {e}");
+            1
+        }
+    }
+}
+
+/// 처리되지 않은 패닉을 로그에 남긴다 (기본 처리기도 그대로 부른다).
+fn install_panic_logger() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info
+            .location()
+            .map(|l| format!(" ({}:{})", l.file(), l.line()))
+            .unwrap_or_default();
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        let thread = std::thread::current();
+        log::error!(
+            "처리되지 않은 패닉 [{}]{location}: {message}",
+            thread.name().unwrap_or("이름 없는 스레드")
+        );
+        default(info);
+    }));
 }
 
 fn main() -> eframe::Result {
-    let start_path = parse_path(std::env::args().skip(1));
+    iv_core::logging::FileLogger::new(iv_core::paths::log_directory()).install();
+    install_panic_logger();
+
+    let options = cmdline::parse(std::env::args().skip(1));
+    if options.register_shell || options.unregister_shell {
+        std::process::exit(run_shell_command(&options));
+    }
+    log::info!("ImageViewer 시작 (Rust 판 {})", env!("CARGO_PKG_VERSION"));
+
+    // 이 실행 파일로 등록해 둔 탐색기 메뉴 · 기본 앱 후보가 예전 것이면 새 형식을 추가로 등록한다.
+    // 이미 등록에 동의한 경우만 대상이고, 현재 사용자 범위라 관리자 권한이 필요 없다.
+    let _ = std::thread::Builder::new()
+        .name("refresh-registrations".into())
+        .spawn(|| {
+            ShellIntegration::new(platform::ICON_PNG).refresh_outdated_registrations();
+        });
+
+    let CommandLineOptions {
+        path: start_path,
+        error: start_error,
+        ..
+    } = options;
     // 시험용: IMAGEVIEWER_SETTINGS 로 설정 파일 위치를 바꿀 수 있다 (기본은 C# 판과 같은 파일).
     let mut store = match std::env::var_os("IMAGEVIEWER_SETTINGS") {
         Some(path) if !path.is_empty() => SettingsStore::new(PathBuf::from(path)),
@@ -70,19 +126,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "ImageViewer",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, store, start_path)))),
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, store, start_path, start_error)))),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn picks_first_path_argument() {
-        let args = ["--register-shell", "", "a.jpg", "b.jpg"].map(String::from);
-        let path = parse_path(args.into_iter()).unwrap();
-        assert!(path.ends_with("a.jpg"));
-        assert!(parse_path(["/unregister-shell".to_owned()].into_iter()).is_none());
-    }
 }
