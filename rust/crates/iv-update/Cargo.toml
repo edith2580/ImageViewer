@@ -1,0 +1,17 @@
+[package]
+name = "iv-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json = "1"
+
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
+sha2 = "0.11"
+base64 = "0.23"
+
+[dev-dependencies]
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
