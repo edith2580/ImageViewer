@@ -30,6 +30,8 @@ const MIN_REVEAL_ZONE: f32 = 8.0;
 const DISPLAY_COLOR_DELAY: Duration = Duration::from_millis(400);
 /// 설정이 바뀐 뒤 저장하기까지 기다리는 시간.
 const SETTINGS_SAVE_DELAY: Duration = Duration::from_secs(1);
+/// 메뉴 최소 너비.
+const MENU_WIDTH: f32 = 220.0;
 
 pub struct App {
     v: Viewer,
@@ -51,6 +53,8 @@ pub struct App {
     last_outer: Option<Rect>,
     display_check_at: Option<Instant>,
     last_thumb_index: Option<usize>,
+    /// 하단 조작 줄의 너비 (지난 프레임).
+    controls_width: f32,
     is_mac: bool,
     clock: Instant,
     /// 마지막으로 저장한 설정. 바뀌면 잠시 뒤 저장한다 (강제 종료돼도 남도록).
@@ -68,6 +72,7 @@ impl App {
         platform::install_fonts(&ctx);
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         ctx.set_theme(egui::Theme::Dark);
+        ctx.all_styles_mut(apply_style);
         let window = platform::window_id(cc);
         let is_mac = platform::is_mac();
         let saved_settings = store.current().clone();
@@ -91,6 +96,7 @@ impl App {
             last_outer: None,
             display_check_at: Some(Instant::now()),
             last_thumb_index: None,
+            controls_width: 0.0,
             is_mac,
             clock: Instant::now(),
             saved_settings,
@@ -615,6 +621,7 @@ impl App {
     }
 
     fn file_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(MENU_WIDTH);
         if item(ui, "파일 열기...", "Ctrl+O") {
             self.deferred = Some(DeferredDialogAction::OpenFile);
         }
@@ -668,6 +675,7 @@ impl App {
     }
 
     fn view_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(MENU_WIDTH);
         let ctx = ui.ctx().clone();
         let mode = self.v.settings().display.mode;
         for (m, label, key) in [
@@ -759,6 +767,7 @@ impl App {
             self.v.load_current(false);
         }
         ui.menu_button("배경", |ui| {
+            ui.set_min_width(MENU_WIDTH * 0.7);
             for (b, label) in [
                 (ViewerBackground::Black, "검정"),
                 (ViewerBackground::DarkGray, "어두운 회색"),
@@ -772,6 +781,7 @@ impl App {
             }
         });
         ui.menu_button("색 관리", |ui| {
+            ui.set_min_width(MENU_WIDTH);
             for m in [
                 ColorManagementMode::Auto,
                 ColorManagementMode::Srgb,
@@ -792,6 +802,7 @@ impl App {
     }
 
     fn filter_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(MENU_WIDTH);
         let current = self.v.settings().display.filter;
         for (f, key) in [
             (ImageFilter::None, "U"),
@@ -813,6 +824,7 @@ impl App {
     }
 
     fn slideshow_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(MENU_WIDTH);
         let playing = self.v.slideshow_playing;
         if item(ui, if playing { "정지" } else { "시작" }, "Space") {
             self.v.toggle_slideshow();
@@ -844,6 +856,7 @@ impl App {
     }
 
     fn settings_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(MENU_WIDTH);
         if item(ui, "설정...", if self.is_mac { "Cmd+," } else { "" }) {
             self.deferred = Some(DeferredDialogAction::OpenSettings);
         }
@@ -856,6 +869,7 @@ impl App {
     }
 
     fn context_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(MENU_WIDTH);
         if item(ui, "파일 열기...", "Ctrl+O") {
             self.deferred = Some(DeferredDialogAction::OpenFile);
         }
@@ -901,22 +915,40 @@ impl App {
             .show(ctx, |ui| {
                 bubble_frame().show(ui, |ui| {
                     ui.set_max_width(max_width);
-                    ui.vertical_centered(|ui| {
-                        self.bottom_controls(ui);
-                        if self.v.settings().thumbnail.visible && !self.v.images.is_empty() {
-                            ui.add_space(4.0);
-                            self.thumbnail_strip(ui, max_width - 20.0);
-                        }
-                    });
+                    let show_strip =
+                        self.v.settings().thumbnail.visible && !self.v.images.is_empty();
+                    let strip_width = if show_strip {
+                        self.strip_width(max_width)
+                    } else {
+                        0.0
+                    };
+                    // 가운데 정렬: 조작 줄과 썸네일 줄 중 넓은 쪽에 맞춘다.
+                    let content = strip_width.max(self.controls_width);
+                    self.bottom_controls(ui, (content - self.controls_width) / 2.0);
+                    if show_strip {
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            pad(ui, (content - strip_width) / 2.0);
+                            self.thumbnail_strip(ui, strip_width);
+                        });
+                    }
                 });
             })
             .response;
         self.bottom_bar_rect = response.rect;
     }
 
-    fn bottom_controls(&mut self, ui: &mut Ui) {
+    /// 썸네일 줄 너비 (`max_width` 는 하단 바 안쪽 최대 너비).
+    fn strip_width(&self, max_width: f32) -> f32 {
+        let cell = self.v.settings().thumbnail.size as f32 + 6.0;
+        (cell * self.v.images.len() as f32).min(max_width)
+    }
+
+    fn bottom_controls(&mut self, ui: &mut Ui, left_pad: f32) {
         ui.horizontal(|ui| {
-            if ui.small_button("－").on_hover_text("축소 (-)").clicked() {
+            pad(ui, left_pad);
+            let start = ui.cursor().min.x;
+            if ui.button("－").on_hover_text("축소 (-)").clicked() {
                 self.v.zoom_step(false, None);
             }
             let scale = self.v.layout().map(|l| l.scale);
@@ -932,7 +964,7 @@ impl App {
             {
                 self.v.zoom_reset();
             }
-            if ui.small_button("＋").on_hover_text("확대 (+)").clicked() {
+            if ui.button("＋").on_hover_text("확대 (+)").clicked() {
                 self.v.zoom_step(true, None);
             }
             ui.separator();
@@ -993,6 +1025,12 @@ impl App {
                     self.v.toggle_slideshow();
                 }
             }
+            // 다음 프레임의 가운데 정렬에 쓴다.
+            let width = ui.min_rect().max.x - start;
+            if (width - self.controls_width).abs() > 0.5 {
+                self.controls_width = width;
+                ui.ctx().request_repaint();
+            }
         });
     }
 
@@ -1003,7 +1041,7 @@ impl App {
         let cell = vec2(size + 6.0, size + 6.0);
         let count = self.v.images.len();
         let total = cell.x * count as f32;
-        let strip_width = total.min(width);
+        let strip_width = width;
         let current = self.v.current_index();
         let spread = self.v.current_spread();
 
@@ -1043,7 +1081,9 @@ impl App {
                 ui.scroll_with_delta(vec2(wheel_points, 0.0));
             }
             ui.set_height(cell.y);
-            let (rect, _) = ui.allocate_exact_size(vec2(total, cell.y), Sense::hover());
+            // 내용의 왼쪽 끝에서 시작한다 (가운데 정렬 레이아웃이면 넓은 내용이 왼쪽 밖으로 밀린다).
+            let rect = Rect::from_min_size(ui.max_rect().min, vec2(total, cell.y));
+            ui.allocate_rect(rect, Sense::hover());
             let first = (view.min.x / cell.x).floor().max(0.0) as usize;
             let last = ((view.max.x / cell.x).ceil() as usize).min(count);
             for index in first..last {
@@ -1380,7 +1420,9 @@ impl eframe::App for App {
         let menu_open = egui::Popup::is_any_open(&ctx) || self.open_menu.is_some();
 
         if top_pinned {
-            let r = egui::Panel::top("top_bar").show(ui, |ui| self.menu_bar(ui));
+            let r = egui::Panel::top("top_bar")
+                .frame(Frame::side_top_panel(ui.style()).inner_margin(Margin::symmetric(8, 4)))
+                .show(ui, |ui| self.menu_bar(ui));
             self.top_bar_height = r.response.rect.height();
         }
 
@@ -1465,9 +1507,49 @@ fn open_if(ctx: &egui::Context, response: &egui::Response, open: bool) {
     }
 }
 
+/// 기본 egui 간격은 데스크톱 앱으로는 빽빽하다. C# 판(Fluent)에 가깝게 여백을 넓힌다.
+fn apply_style(style: &mut egui::Style) {
+    use egui::{FontFamily, FontId, TextStyle};
+    let s = &mut style.spacing;
+    s.item_spacing = vec2(8.0, 6.0);
+    s.button_padding = vec2(10.0, 4.0);
+    s.interact_size.y = 26.0;
+    s.menu_margin = Margin::same(6);
+    s.menu_spacing = 4.0;
+    s.window_margin = Margin::same(14);
+    s.icon_spacing = 6.0;
+    style.text_styles = [
+        (
+            TextStyle::Small,
+            FontId::new(11.0, FontFamily::Proportional),
+        ),
+        (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
+        (
+            TextStyle::Button,
+            FontId::new(14.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Heading,
+            FontId::new(19.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(13.0, FontFamily::Monospace),
+        ),
+    ]
+    .into();
+}
+
 fn item(ui: &mut Ui, label: &str, shortcut: &str) -> bool {
     ui.add(egui::Button::new(label).shortcut_text(shortcut))
         .clicked()
+}
+
+/// 가로 줄 앞에 여백을 둔다.
+fn pad(ui: &mut Ui, width: f32) {
+    if width > 0.5 {
+        ui.add_space(width);
+    }
 }
 
 fn bubble_frame() -> Frame {
@@ -1475,7 +1557,7 @@ fn bubble_frame() -> Frame {
         .fill(Color32::from_rgba_unmultiplied(0x20, 0x20, 0x22, 0xD0))
         .stroke(Stroke::new(1.0, Color32::from_white_alpha(0x30)))
         .corner_radius(CornerRadius::same(14))
-        .inner_margin(Margin::symmetric(10, 6))
+        .inner_margin(Margin::symmetric(12, 8))
 }
 
 fn unit_uv() -> Rect {
