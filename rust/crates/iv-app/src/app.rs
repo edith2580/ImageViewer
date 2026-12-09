@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align, Align2, Color32, CornerRadius, CursorIcon, Event, FontFamily, FontId, Frame, Id, Margin,
-    PointerButton, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions,
+    Align, Align2, Color32, CornerRadius, CursorIcon, Event, FontFamily, FontId, Frame, Id, Layout,
+    Margin, PointerButton, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions,
     TextureWrapMode, Ui, Vec2, ViewportCommand, pos2, vec2,
 };
 use iv_core::settings::SettingsStore;
@@ -20,6 +20,7 @@ use crate::dialogs::{self, Dialog};
 use crate::info;
 use crate::keyboard::{self, DeferredDialogAction, KeyUpActionGate, Mods, ShortcutAction, TopMenu};
 use crate::platform;
+use crate::titlebar;
 use crate::viewer::{PendingConfirm, Thumb, Viewer};
 use crate::wheel::{self, WheelStepFilter};
 
@@ -30,6 +31,14 @@ const MIN_REVEAL_ZONE: f32 = 8.0;
 const DISPLAY_COLOR_DELAY: Duration = Duration::from_millis(400);
 /// 설정이 바뀐 뒤 저장하기까지 기다리는 시간.
 const SETTINGS_SAVE_DELAY: Duration = Duration::from_secs(1);
+/// 하단 바 고정 버튼 자리: 구분선 칸 + 간격 + 버튼 너비.
+const PIN_SEPARATOR: f32 = 13.0;
+const PIN_BLOCK: f32 = PIN_SEPARATOR + 8.0 + 32.0;
+/// 정보 패널 최대 너비와 이름 · 값 사이 간격 (C# `InfoPanel`).
+const INFO_PANEL_MAX_WIDTH: f32 = 380.0;
+const INFO_COLUMN_GAP: f32 = 12.0;
+/// OSD 안쪽 여백 (좌우, 위아래).
+const OSD_MARGIN: Vec2 = vec2(22.0, 10.0);
 /// 메뉴 최소 너비.
 const MENU_WIDTH: f32 = 220.0;
 
@@ -55,6 +64,10 @@ pub struct App {
     last_thumb_index: Option<usize>,
     /// 하단 조작 줄의 너비 (지난 프레임).
     controls_width: f32,
+    /// 정보 패널 이름 열 너비. 패널을 켜 둔 동안 줄이지 않는다 (이미지를 넘길 때 값이 좌우로 흔들리지 않게).
+    info_label_width: f32,
+    /// 타이틀바 아이콘.
+    title_icon: Option<TextureHandle>,
     is_mac: bool,
     clock: Instant,
     /// 마지막으로 저장한 설정. 바뀌면 잠시 뒤 저장한다 (강제 종료돼도 남도록).
@@ -77,7 +90,7 @@ impl App {
         let is_mac = platform::is_mac();
         let saved_settings = store.current().clone();
         Self {
-            v: Viewer::new(ctx, store),
+            v: Viewer::new(ctx.clone(), store),
             gate: KeyUpActionGate::default(),
             keys: Vec::new(),
             deferred: None,
@@ -97,6 +110,14 @@ impl App {
             display_check_at: Some(Instant::now()),
             last_thumb_index: None,
             controls_width: 0.0,
+            info_label_width: 0.0,
+            title_icon: platform::icon().map(|icon| {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [icon.width as usize, icon.height as usize],
+                    &icon.rgba,
+                );
+                ctx.load_texture("title_icon", image, TextureOptions::LINEAR)
+            }),
             is_mac,
             clock: Instant::now(),
             saved_settings,
@@ -137,11 +158,14 @@ impl App {
             }
             // 모달 대화 상자를 여는 단축키는 KeyDown 에서 예약하고 KeyUp 에서 실행한다 (Wayland 무한 반복 방지).
             if let Some(action) = keyboard::get_deferred_action(key, mods) {
+                egui::Popup::close_all(ctx);
                 self.gate.arm(key, action);
                 continue;
             }
             self.gate.cancel_if_other_key(key);
             if let Some(action) = keyboard::get_action(key, mods) {
+                // 메뉴가 열려 있을 때 누른 단축키도 실행하고 메뉴는 닫는다.
+                egui::Popup::close_all(ctx);
                 self.run_action(ctx, action);
             }
         }
@@ -595,27 +619,70 @@ impl App {
     // ------------------------------------------------------------------
     // 메뉴
 
+    /// 상단 바: 타이틀바 + 메뉴 줄. 둘이 함께 고정 · 자동 숨김된다.
+    fn top_bar(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        titlebar::show(ui, self.title_icon.as_ref(), &self.v.title, self.is_mac);
+        egui::Frame::new()
+            .inner_margin(Margin {
+                left: 8,
+                right: 8,
+                top: 0,
+                bottom: 4,
+            })
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                self.menu_bar(ui);
+            });
+        let r = ui.min_rect();
+        ui.painter().hline(
+            r.x_range(),
+            r.max.y - 0.5,
+            Stroke::new(1.0, Color32::from_white_alpha(0x26)),
+        );
+    }
+
     fn menu_bar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let open = self.open_menu.take();
         egui::MenuBar::new().ui(ui, |ui| {
-            let r = ui.menu_button("파일", |ui| self.file_menu(ui)).response;
+            let r = ui
+                .menu_button(menu_title("파일", 'F', self.is_mac), |ui| {
+                    self.file_menu(ui)
+                })
+                .response;
             open_if(&ctx, &r, open == Some(TopMenu::File));
-            let r = ui.menu_button("보기", |ui| self.view_menu(ui)).response;
+            let r = ui
+                .menu_button(menu_title("보기", 'V', self.is_mac), |ui| {
+                    self.view_menu(ui)
+                })
+                .response;
             open_if(&ctx, &r, open == Some(TopMenu::View));
-            let r = ui.menu_button("필터", |ui| self.filter_menu(ui)).response;
+            let r = ui
+                .menu_button(menu_title("필터", 'T', self.is_mac), |ui| {
+                    self.filter_menu(ui)
+                })
+                .response;
             open_if(&ctx, &r, open == Some(TopMenu::Filter));
             let r = ui
-                .menu_button("슬라이드쇼", |ui| self.slideshow_menu(ui))
+                .menu_button(menu_title("슬라이드쇼", 'S', self.is_mac), |ui| {
+                    self.slideshow_menu(ui)
+                })
                 .response;
             open_if(&ctx, &r, open == Some(TopMenu::SlideShow));
-            let r = ui.menu_button("설정", |ui| self.settings_menu(ui)).response;
+            let r = ui
+                .menu_button(menu_title("설정", 'O', self.is_mac), |ui| {
+                    self.settings_menu(ui)
+                })
+                .response;
             open_if(&ctx, &r, open == Some(TopMenu::Settings));
 
-            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(&self.v.title).color(Color32::GRAY)).truncate(),
-                );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(2.0);
+                let mut pinned = self.v.settings().display.top_bar_pinned;
+                if pin_button(ui, &mut pinned) {
+                    self.v.settings_mut().display.top_bar_pinned = pinned;
+                }
             });
         });
     }
@@ -923,8 +990,11 @@ impl App {
                         0.0
                     };
                     // 가운데 정렬: 조작 줄과 썸네일 줄 중 넓은 쪽에 맞춘다.
-                    let content = strip_width.max(self.controls_width);
-                    self.bottom_controls(ui, (content - self.controls_width) / 2.0);
+                    // 고정 버튼은 오른쪽 끝에 두므로 조작 줄 양옆에 그만큼 자리를 둔다 (C# 판).
+                    let content = strip_width
+                        .max(self.controls_width + 2.0 * (PIN_BLOCK + 8.0))
+                        .min(max_width);
+                    self.bottom_controls(ui, content);
                     if show_strip {
                         ui.add_space(2.0);
                         ui.horizontal(|ui| {
@@ -944,9 +1014,10 @@ impl App {
         (cell * self.v.images.len() as f32).min(max_width)
     }
 
-    fn bottom_controls(&mut self, ui: &mut Ui, left_pad: f32) {
+    fn bottom_controls(&mut self, ui: &mut Ui, content: f32) {
         ui.horizontal(|ui| {
-            pad(ui, left_pad);
+            let row_left = ui.cursor().min.x;
+            pad(ui, (content - self.controls_width) / 2.0);
             let start = ui.cursor().min.x;
             if ui.button("－").on_hover_text("축소 (-)").clicked() {
                 self.v.zoom_step(false, None);
@@ -1025,11 +1096,24 @@ impl App {
                     self.v.toggle_slideshow();
                 }
             }
-            // 다음 프레임의 가운데 정렬에 쓴다.
+            // 다음 프레임의 가운데 정렬에 쓴다 (고정 버튼은 빼고 잰다).
             let width = ui.min_rect().max.x - start;
             if (width - self.controls_width).abs() > 0.5 {
                 self.controls_width = width;
                 ui.ctx().request_repaint();
+            }
+
+            // 고정 버튼: 오른쪽 끝 (구분선 + 버튼)
+            pad(ui, row_left + content - PIN_BLOCK - ui.cursor().min.x);
+            let (line, _) = ui.allocate_exact_size(vec2(PIN_SEPARATOR, 22.0), Sense::hover());
+            ui.painter().vline(
+                line.center().x,
+                line.y_range(),
+                Stroke::new(1.0, Color32::from_white_alpha(0x30)),
+            );
+            let mut pinned = self.v.settings().display.bottom_bar_pinned;
+            if pin_button(ui, &mut pinned) {
+                self.v.settings_mut().display.bottom_bar_pinned = pinned;
             }
         });
     }
@@ -1145,6 +1229,8 @@ impl App {
         // 정보 패널 (왼쪽 위)
         if self.v.settings().display.info_panel_visible && !self.v.info_items.is_empty() {
             self.info_panel(ctx, viewport);
+        } else {
+            self.info_label_width = 0.0;
         }
 
         // 프레임 · 페이지 정보 (왼쪽 아래)
@@ -1177,12 +1263,27 @@ impl App {
                 .interactable(false)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
+                    // 메시지 길이에 맞춘 너비. 창보다 길 때만 줄을 바꾼다.
+                    let font = FontId::proportional(14.0);
+                    let text_width = ctx.fonts_mut(|f| {
+                        f.layout_no_wrap(text.clone(), font.clone(), Color32::WHITE)
+                            .size()
+                            .x
+                    });
+                    let max_width = (viewport.width() - 2.0 * OSD_MARGIN.x - 32.0).max(120.0);
                     Frame::new()
-                        .fill(Color32::from_black_alpha(0xC0))
-                        .corner_radius(4.0)
-                        .inner_margin(Margin::symmetric(14, 6))
+                        .fill(Color32::from_black_alpha(0xC8))
+                        .stroke(Stroke::new(1.0, Color32::from_white_alpha(0x20)))
+                        .corner_radius(8.0)
+                        .inner_margin(Margin::symmetric(OSD_MARGIN.x as i8, OSD_MARGIN.y as i8))
                         .show(ui, |ui| {
-                            ui.label(RichText::new(text).size(14.0).color(Color32::WHITE));
+                            ui.set_width(text_width.ceil().min(max_width));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(text).font(font).color(Color32::WHITE),
+                                )
+                                .wrap(),
+                            );
                         });
                 });
         }
@@ -1265,6 +1366,43 @@ impl App {
     fn info_panel(&mut self, ctx: &egui::Context, viewport: Rect) {
         let mut copied = None;
         let items = self.v.info_items.clone();
+        // 너비는 매 프레임 글자 폭으로 정한다 (지난 프레임의 크기를 쓰면 이미지를 넘길 때 글자가 흔들린다).
+        // C# 판: 이름 열은 가장 긴 이름에 맞추고, 값은 줄바꿈, 패널은 최대 380.
+        let font = FontId::proportional(12.0);
+        let measure = |text: &str| {
+            ctx.fonts_mut(|f| {
+                f.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            })
+        };
+        let label_width = items
+            .iter()
+            .filter(|i| !i.is_header)
+            .map(|i| measure(&i.label))
+            .fold(self.info_label_width, f32::max)
+            .ceil();
+        self.info_label_width = label_width;
+        let value_width = items
+            .iter()
+            .filter(|i| !i.is_header)
+            .map(|i| measure(&i.value))
+            .fold(0.0_f32, f32::max)
+            .ceil();
+        let header_width = items
+            .iter()
+            .filter(|i| i.is_header)
+            .map(|i| measure(&i.label))
+            .fold(0.0_f32, f32::max)
+            .ceil();
+        let max_content = (INFO_PANEL_MAX_WIDTH - 28.0)
+            .min(viewport.width() - 52.0)
+            .max(120.0);
+        let content_width = (label_width + INFO_COLUMN_GAP + value_width)
+            .max(header_width)
+            .min(max_content);
+        let value_column = (content_width - label_width - INFO_COLUMN_GAP).max(40.0);
+
         egui::Area::new(Id::unique("info_panel"))
             .fixed_pos(viewport.min + vec2(12.0, 12.0))
             .constrain_to(viewport)
@@ -1280,66 +1418,72 @@ impl App {
                         bottom: 10,
                     })
                     .show(ui, |ui| {
-                        ui.set_max_width(380.0);
-                        egui::ScrollArea::vertical()
-                            .max_height((viewport.height() - 140.0).max(120.0))
-                            .show(ui, |ui| {
-                                egui::Grid::new("info_grid")
-                                    .num_columns(2)
-                                    .spacing(vec2(12.0, 2.0))
-                                    .show(ui, |ui| {
-                                        for item in &items {
-                                            if item.is_header {
-                                                let text = RichText::new(&item.label)
-                                                    .color(ACCENT)
-                                                    .size(12.0)
-                                                    .family(FontFamily::Name(
-                                                        platform::BOLD.into(),
-                                                    ));
-                                                let r = ui.add(egui::Label::new(text).sense(
-                                                    if item.is_copyable {
-                                                        Sense::click()
-                                                    } else {
-                                                        Sense::hover()
-                                                    },
-                                                ));
-                                                if item.is_copyable {
-                                                    if r.clicked() {
-                                                        copied = Some(item.clone());
-                                                    }
-                                                    r.on_hover_text(
-                                                        "클릭하면 메타 정보 전체를 복사합니다",
-                                                    );
-                                                }
-                                                ui.label("");
-                                                ui.end_row();
-                                                continue;
-                                            }
-                                            ui.label(
+                        ui.set_width(content_width);
+                        ui.spacing_mut().item_spacing = vec2(INFO_COLUMN_GAP, 2.0);
+                        for item in &items {
+                            let sense = if item.is_copyable {
+                                Sense::click()
+                            } else {
+                                Sense::hover()
+                            };
+                            if item.is_header {
+                                ui.add_space(6.0);
+                                let text = RichText::new(&item.label)
+                                    .color(ACCENT)
+                                    .size(12.0)
+                                    .family(FontFamily::Name(platform::BOLD.into()));
+                                let r =
+                                    ui.add(egui::Label::new(text).selectable(false).sense(sense));
+                                if item.is_copyable {
+                                    if r.clicked() {
+                                        copied = Some(item.clone());
+                                    }
+                                    r.on_hover_cursor(CursorIcon::PointingHand)
+                                        .on_hover_text("클릭하면 메타 정보 전체를 복사합니다");
+                                }
+                                continue;
+                            }
+                            ui.horizontal_top(|ui| {
+                                ui.allocate_ui_with_layout(
+                                    vec2(label_width, 0.0),
+                                    Layout::top_down(Align::Min),
+                                    |ui| {
+                                        ui.set_width(label_width);
+                                        ui.add(
+                                            egui::Label::new(
                                                 RichText::new(&item.label)
-                                                    .size(12.0)
+                                                    .font(font.clone())
                                                     .color(Color32::from_gray(0xA8)),
-                                            );
-                                            let value = RichText::new(&item.value)
-                                                .size(12.0)
-                                                .color(Color32::from_gray(0xED));
-                                            let r = ui.add(egui::Label::new(value).wrap().sense(
-                                                if item.is_copyable {
-                                                    Sense::click()
-                                                } else {
-                                                    Sense::hover()
-                                                },
-                                            ));
-                                            if item.is_copyable {
-                                                if r.clicked() {
-                                                    copied = Some(item.clone());
-                                                }
-                                                r.on_hover_text("클릭하면 복사합니다");
+                                            )
+                                            .selectable(false),
+                                        );
+                                    },
+                                );
+                                ui.allocate_ui_with_layout(
+                                    vec2(value_column, 0.0),
+                                    Layout::top_down(Align::Min),
+                                    |ui| {
+                                        ui.set_width(value_column);
+                                        let value = RichText::new(&item.value)
+                                            .font(font.clone())
+                                            .color(Color32::from_gray(0xED));
+                                        let r = ui.add(
+                                            egui::Label::new(value)
+                                                .wrap()
+                                                .selectable(false)
+                                                .sense(sense),
+                                        );
+                                        if item.is_copyable {
+                                            if r.clicked() {
+                                                copied = Some(item.clone());
                                             }
-                                            ui.end_row();
+                                            r.on_hover_cursor(CursorIcon::PointingHand)
+                                                .on_hover_text("클릭하면 복사합니다");
                                         }
-                                    });
+                                    },
+                                );
                             });
+                        }
                     });
             });
         if let Some(item) = copied
@@ -1362,15 +1506,21 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        // 대화 상자 · 메뉴가 열려 있으면 키는 그쪽이 쓴다 (메인 창 단축키를 실행하지 않는다).
-        if self.dialog.is_some() || egui::Popup::is_any_open(ctx) {
+        // 대화 상자가 열려 있으면 키는 대화 상자가 쓴다 (메인 창 단축키를 실행하지 않는다).
+        if self.dialog.is_some() {
             self.gate.reset();
             return;
         }
+        // 메뉴가 열려 있으면 메뉴 탐색 키(Esc · 화살표 · Tab · Enter · Space)만 메뉴에 남기고,
+        // 나머지 단축키는 메인 창이 실행한다 (실행하면 메뉴를 닫는다).
+        let menu_open = egui::Popup::is_any_open(ctx);
         // egui 가 Tab · 화살표를 포커스 이동에 쓰지 않도록 키 이벤트를 가져온다.
         let mut keys = Vec::new();
         raw.events.retain(|e| match e {
-            Event::Key { .. } => {
+            Event::Key { key, .. } => {
+                if menu_open && keyboard::is_menu_navigation_key(*key) {
+                    return true;
+                }
                 keys.push(e.clone());
                 false
             }
@@ -1404,6 +1554,11 @@ impl eframe::App for App {
             self.v.open_path(path);
         }
 
+        // OS 장식이 없으므로 창 가장자리 크기 조절을 직접 처리한다.
+        if self.dialog.is_none() {
+            titlebar::handle_resize(&ctx);
+        }
+
         self.handle_keys(&ctx);
         self.track_window(&ctx);
 
@@ -1421,8 +1576,9 @@ impl eframe::App for App {
 
         if top_pinned {
             let r = egui::Panel::top("top_bar")
-                .frame(Frame::side_top_panel(ui.style()).inner_margin(Margin::symmetric(8, 4)))
-                .show(ui, |ui| self.menu_bar(ui));
+                .frame(top_bar_frame())
+                .resizable(false)
+                .show(ui, |ui| self.top_bar(ui));
             self.top_bar_height = r.response.rect.height();
         }
 
@@ -1436,13 +1592,10 @@ impl eframe::App for App {
                 .fixed_pos(screen.min)
                 .order(egui::Order::Foreground)
                 .show(&ctx, |ui| {
-                    Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(0x1B, 0x1B, 0x1E, 0xE6))
-                        .inner_margin(Margin::symmetric(8, 4))
-                        .show(ui, |ui| {
-                            ui.set_width(screen.width() - 16.0);
-                            self.menu_bar(ui);
-                        });
+                    top_bar_frame().show(ui, |ui| {
+                        ui.set_width(screen.width());
+                        self.top_bar(ui);
+                    });
                 });
             self.top_bar_height = r.response.rect.height();
         } else if !top_pinned {
@@ -1460,7 +1613,7 @@ impl eframe::App for App {
 
         // 대화 상자
         if let Some(dialog) = &mut self.dialog {
-            match dialogs::show(&ctx, dialog, &self.v, self.is_mac) {
+            match dialogs::show(&ctx, dialog, &mut self.v, self.is_mac) {
                 dialogs::Outcome::Open => {}
                 dialogs::Outcome::Close => self.dialog = None,
                 dialogs::Outcome::ApplySettings(settings) => {
@@ -1482,8 +1635,16 @@ impl eframe::App for App {
         self.autosave(&ctx);
 
         // 네이티브 대화 상자는 프레임을 다 그린 뒤에 띄운다.
+        let had_dialog = self.dialog.is_some();
         self.run_deferred();
         self.run_confirm();
+        if self.dialog.is_some() != had_dialog {
+            // 창 안 대화 상자는 다음 프레임에 그려진다. 입력을 기다리지 않고 바로 다시 그린다.
+            ctx.request_repaint();
+        }
+        if self.dialog.is_none() {
+            self.v.dialog_thumb_range = None;
+        }
     }
 
     fn on_exit(&mut self) {
@@ -1500,6 +1661,15 @@ fn toggle_fullscreen(ctx: &egui::Context) {
     ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
 }
 
+/// 상단 메뉴 제목. Windows · Linux 는 Alt 단축 문자를 붙인다 (예: "파일(F)").
+fn menu_title(name: &str, access_key: char, is_mac: bool) -> String {
+    if is_mac {
+        name.to_owned()
+    } else {
+        format!("{name}({access_key})")
+    }
+}
+
 fn open_if(ctx: &egui::Context, response: &egui::Response, open: bool) {
     if open {
         egui::Popup::open_id(ctx, egui::Popup::default_response_id(response));
@@ -1512,12 +1682,35 @@ fn apply_style(style: &mut egui::Style) {
     use egui::{FontFamily, FontId, TextStyle};
     let s = &mut style.spacing;
     s.item_spacing = vec2(8.0, 6.0);
-    s.button_padding = vec2(10.0, 4.0);
-    s.interact_size.y = 26.0;
+    // Windows 11 기본 버튼: 높이 32, 좌우 여백 12.
+    s.button_padding = vec2(12.0, 5.0);
+    s.interact_size.y = 32.0;
     s.menu_margin = Margin::same(6);
     s.menu_spacing = 4.0;
     s.window_margin = Margin::same(14);
     s.icon_spacing = 6.0;
+    // 모서리는 Windows 기본값 정도로 (버튼 4, 메뉴 · 창 8).
+    let v = &mut style.visuals;
+    let radius = CornerRadius::same(4);
+    v.widgets.noninteractive.corner_radius = radius;
+    for w in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        w.corner_radius = radius;
+        w.expansion = 0.0;
+    }
+    // 버튼 테두리를 옅게 넣어 평평한 배경 위에서도 버튼으로 보이게 한다.
+    v.widgets.inactive.weak_bg_fill = Color32::from_gray(0x37);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_gray(0x48));
+    v.widgets.hovered.weak_bg_fill = Color32::from_gray(0x42);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_gray(0x58));
+    v.widgets.active.weak_bg_fill = Color32::from_gray(0x30);
+    v.widgets.active.bg_stroke = Stroke::new(1.0, Color32::from_gray(0x48));
+    v.menu_corner_radius = CornerRadius::same(8);
+    v.window_corner_radius = CornerRadius::same(8);
     style.text_styles = [
         (
             TextStyle::Small,
@@ -1545,11 +1738,87 @@ fn item(ui: &mut Ui, label: &str, shortcut: &str) -> bool {
         .clicked()
 }
 
+/// 바 고정 토글 (C# `PinToggleButton`). 눌러서 바뀌면 true.
+fn pin_button(ui: &mut Ui, pinned: &mut bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(32.0, 30.0), Sense::click());
+    let response = response.on_hover_text(if *pinned {
+        "고정 해제"
+    } else {
+        "고정 (해제하면 마우스를 올렸을 때만 표시)"
+    });
+    let hovered = response.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        ui.painter()
+            .rect_filled(rect, 3.0, Color32::from_white_alpha(0x14));
+    }
+    let color = if hovered {
+        Color32::from_rgb(0x7D, 0xB4, 0xFF)
+    } else if *pinned {
+        ACCENT
+    } else {
+        Color32::from_gray(0xD8)
+    };
+    paint_pin(ui.painter(), rect.center(), 14.0, *pinned, color);
+    let clicked = response.clicked();
+    if clicked {
+        *pinned = !*pinned;
+    }
+    clicked
+}
+
+/// 압정 아이콘 (C# `IconPin` / `IconPinFilled`, 24×24 좌표계).
+fn paint_pin(painter: &egui::Painter, center: Pos2, size: f32, filled: bool, color: Color32) {
+    let scale = size / 20.0;
+    // 아이콘의 실제 범위(6..18 × 2..22)를 가운데에 맞춘다.
+    let p = |x: f32, y: f32| pos2(center.x + (x - 12.0) * scale, center.y + (y - 12.0) * scale);
+    let rect = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(p(x0, y0), p(x1, y1));
+    // 바늘
+    painter.rect_filled(rect(11.2, 16.0, 12.8, 22.0), 0.0, color);
+    if filled {
+        painter.rect_filled(rect(7.0, 2.0, 17.0, 4.0), 0.0, color);
+        painter.rect_filled(rect(8.0, 4.0, 16.0, 12.0), 0.0, color);
+        painter.add(egui::Shape::convex_polygon(
+            vec![p(8.0, 12.0), p(16.0, 12.0), p(18.0, 14.0), p(6.0, 14.0)],
+            color,
+            Stroke::NONE,
+        ));
+        painter.rect_filled(rect(6.0, 14.0, 18.0, 16.0), 0.0, color);
+    } else {
+        let outline = vec![
+            p(16.0, 12.0),
+            p(16.0, 4.0),
+            p(17.0, 4.0),
+            p(17.0, 2.0),
+            p(7.0, 2.0),
+            p(7.0, 4.0),
+            p(8.0, 4.0),
+            p(8.0, 12.0),
+            p(6.0, 14.0),
+            p(6.0, 16.0),
+            p(18.0, 16.0),
+            p(18.0, 14.0),
+        ];
+        painter.add(egui::Shape::closed_line(
+            outline,
+            Stroke::new(1.6 * scale.max(0.75), color),
+        ));
+    }
+}
+
 /// 가로 줄 앞에 여백을 둔다.
 fn pad(ui: &mut Ui, width: f32) {
     if width > 0.5 {
         ui.add_space(width);
     }
+}
+
+/// 상단 바 배경 (C# `TopBar`: #E61B1B1E, 아래 테두리 #26FFFFFF).
+fn top_bar_frame() -> Frame {
+    Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(0x1B, 0x1B, 0x1E, 0xE6))
+        .stroke(Stroke::NONE)
+        .inner_margin(Margin::ZERO)
 }
 
 fn bubble_frame() -> Frame {
@@ -1569,7 +1838,7 @@ fn snap(p: Pos2, ppp: f32) -> Pos2 {
     pos2((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp)
 }
 
-fn fit_size(size: Vec2, bounds: Vec2) -> Vec2 {
+pub(crate) fn fit_size(size: Vec2, bounds: Vec2) -> Vec2 {
     if size.x <= 0.0 || size.y <= 0.0 {
         return bounds;
     }

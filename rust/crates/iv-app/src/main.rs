@@ -12,6 +12,7 @@ mod keyboard;
 mod platform;
 mod playback;
 mod texture;
+mod titlebar;
 mod viewer;
 mod wheel;
 
@@ -51,7 +52,10 @@ fn main() -> eframe::Result {
         .with_inner_size([window.width as f32, window.height as f32])
         .with_min_inner_size([320.0, 240.0])
         .with_maximized(window.is_maximized)
-        .with_drag_and_drop(true);
+        .with_drag_and_drop(true)
+        // 타이틀바는 직접 그려 상단 메뉴와 함께 보이고 숨긴다 (C# 판과 같음).
+        .with_decorations(false)
+        .with_resizable(true);
     if let (Some(left), Some(top)) = (window.left, window.top) {
         viewport = viewport.with_position([left as f32, top as f32]);
     }

@@ -160,6 +160,8 @@ pub struct Viewer {
     prefetch_cancel: CancelToken,
     upgrading_key: Option<String>,
     pub info_items: Vec<MetadataItem>,
+    /// 정보 패널이 아직 이전 이미지의 내용인지. 새 이미지를 읽는 동안 잠깐은 그대로 두어 깜빡이지 않게 한다.
+    info_stale: bool,
 
     // 렌더링 · 표시
     pub shown: Option<Shown>,
@@ -199,6 +201,8 @@ pub struct Viewer {
     pub thumbs: HashMap<usize, Thumb>,
     thumb_generation: u64,
     pub thumb_pixel_size: u32,
+    /// 대화 상자(이미지 목록)의 썸네일 줄에 보이는 범위. 정리할 때 함께 남긴다.
+    pub dialog_thumb_range: Option<std::ops::Range<usize>>,
 
     pub osd: Option<(String, Instant)>,
     pub pending_confirm: Option<PendingConfirm>,
@@ -248,6 +252,7 @@ impl Viewer {
             prefetch_cancel: CancelToken::new(),
             upgrading_key: None,
             info_items: Vec::new(),
+            info_stale: false,
             shown: None,
             requested: None,
             render_version: 0,
@@ -277,6 +282,7 @@ impl Viewer {
             thumbs: HashMap::new(),
             thumb_generation: 0,
             thumb_pixel_size: 0,
+            dialog_thumb_range: None,
             osd: None,
             pending_confirm: None,
             title: "ImageViewer".into(),
@@ -487,6 +493,12 @@ impl Viewer {
         self.tick_slideshow(now);
         self.tick_animation(now);
         self.update_render(now);
+        if self.loading && self.info_stale && now - self.loading_since >= PLACEHOLDER_DELAY {
+            self.info_stale = false;
+            if let Some(info) = self.current_info().cloned() {
+                self.info_items = info::build_info_items(&info, None, self.transform, None);
+            }
+        }
         if self.loading {
             let wait = PLACEHOLDER_DELAY.saturating_sub(now - self.loading_since);
             self.ctx
@@ -616,7 +628,12 @@ impl Viewer {
         self.loading = true;
         self.loading_since = Instant::now();
         self.error = None;
-        self.info_items = info::build_info_items(&info, None, self.transform, None);
+        if self.info_items.is_empty() {
+            self.info_items = info::build_info_items(&info, None, self.transform, None);
+        } else {
+            // 금방 읽히면 바로 새 내용으로 바꾼다. 오래 걸리면 update() 가 파일 정보만 먼저 보여 준다.
+            self.info_stale = true;
+        }
         self.update_title_for(&[info.name.as_str()]);
 
         let loader = self.loader.clone();
@@ -661,6 +678,10 @@ impl Viewer {
                 self.requested = None;
                 self.stop_animation();
                 self.error = Some(format!("{name}\n\n{}", e.message()));
+                self.info_stale = false;
+                if let Some(info) = self.current_info().cloned() {
+                    self.info_items = info::build_info_items(&info, None, self.transform, None);
+                }
                 return;
             }
         };
@@ -720,6 +741,7 @@ impl Viewer {
 
     /// 정보 패널 내용을 새로 만든다 (색 관리 방식 · 모니터가 바뀐 경우 포함).
     pub fn refresh_info(&mut self) {
+        self.info_stale = false;
         if let Some(info) = self.current_info().cloned() {
             let color = ColorPanelInfo {
                 mode: info::color_mode_name(self.settings().display.color_mode).to_owned(),
@@ -1759,8 +1781,10 @@ impl Viewer {
         let keep = MAX_THUMBNAILS / 2;
         let lo = visible.start.saturating_sub(keep / 2);
         let hi = visible.end + keep / 2;
-        self.thumbs
-            .retain(|&i, t| matches!(t, Thumb::Pending) || (lo..hi).contains(&i));
+        let dialog = self.dialog_thumb_range.clone().unwrap_or(0..0);
+        self.thumbs.retain(|&i, t| {
+            matches!(t, Thumb::Pending) || (lo..hi).contains(&i) || dialog.contains(&i)
+        });
     }
 
     fn on_thumbnail(&mut self, index: usize, image: Option<ColorImage>) {

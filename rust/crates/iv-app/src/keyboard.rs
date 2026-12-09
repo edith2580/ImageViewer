@@ -185,6 +185,21 @@ pub fn is_close_dialog_key(key: Key, m: Mods, is_mac: bool) -> bool {
     key == Key::Escape || (is_mac && m.only_meta() && key == Key::W)
 }
 
+/// 메뉴가 열려 있을 때 메뉴가 직접 쓰는 키 (닫기 · 항목 이동 · 고르기). 나머지 단축키는 메인 창이 실행한다.
+pub fn is_menu_navigation_key(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Escape
+            | Key::ArrowUp
+            | Key::ArrowDown
+            | Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::Tab
+            | Key::Enter
+            | Key::Space
+    )
+}
+
 /// 상단 메뉴를 여는 단축키 (Alt + F/V/T/S/O).
 pub fn get_top_menu(key: Key, m: Mods) -> Option<TopMenu> {
     if !m.alt || m.ctrl || m.meta || m.shift {
@@ -325,6 +340,17 @@ mod tests {
             Some(ShortcutAction::Exit)
         );
         assert_eq!(get_action(Key::Q, Mods::NONE), None);
+    }
+
+    #[test]
+    fn open_menus_keep_only_navigation_keys() {
+        assert!(is_menu_navigation_key(Key::Escape));
+        assert!(is_menu_navigation_key(Key::ArrowDown));
+        assert!(is_menu_navigation_key(Key::Enter));
+        // 메뉴가 열려 있어도 실행되어야 하는 단축키
+        assert!(!is_menu_navigation_key(Key::O));
+        assert!(!is_menu_navigation_key(Key::R));
+        assert!(!is_menu_navigation_key(Key::Delete));
     }
 
     #[test]

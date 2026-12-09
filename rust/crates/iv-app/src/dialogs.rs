@@ -1,13 +1,17 @@
 //! 창 안의 대화 상자: 설정, 이미지 목록, 단축키 안내, 정보 (C# `SettingsWindow`, `ImageListWindow`,
 //! `ShortcutsWindow`, `AboutWindow`). 열려 있는 동안 메인 창 단축키는 실행하지 않고, Esc(macOS Cmd+W)로 닫는다.
 
-use egui::{Align, Context, Id, Key, Layout, Modal, RichText, Sense, vec2};
+use egui::{
+    Align, Color32, Context, CornerRadius, Event, Frame, Id, Key, Layout, Margin, Modal, Rect,
+    RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
 use iv_core::settings::ViewerSettings;
 use iv_core::{MouseWheelAction, ViewerBackground, file_size, natural_sort};
 
 use crate::info;
 use crate::keyboard::{self, Mods};
-use crate::viewer::Viewer;
+use crate::viewer::{Thumb, Viewer};
+use crate::wheel;
 
 pub enum Dialog {
     Settings(Box<ViewerSettings>),
@@ -59,6 +63,7 @@ impl Dialog {
             column: SortColumn::Name,
             ascending: true,
             scroll_to_selected: true,
+            strip_centered: None,
         };
         list.sort();
         Self::ImageList(list)
@@ -90,6 +95,8 @@ pub struct ImageList {
     column: SortColumn,
     ascending: bool,
     scroll_to_selected: bool,
+    /// 썸네일 줄을 마지막으로 가운데 맞춘 항목.
+    strip_centered: Option<usize>,
 }
 
 impl ImageList {
@@ -126,14 +133,6 @@ impl ImageList {
         self.sort();
     }
 
-    fn header(&self, column: SortColumn, label: &str) -> String {
-        if self.column == column {
-            format!("{label}{}", if self.ascending { " ▲" } else { " ▼" })
-        } else {
-            label.to_owned()
-        }
-    }
-
     fn position(&self) -> usize {
         self.items
             .iter()
@@ -152,7 +151,7 @@ impl ImageList {
 }
 
 /// 열려 있는 대화 상자를 그리고 결과를 돌려준다.
-pub fn show(ctx: &Context, dialog: &mut Dialog, v: &Viewer, is_mac: bool) -> Outcome {
+pub fn show(ctx: &Context, dialog: &mut Dialog, v: &mut Viewer, is_mac: bool) -> Outcome {
     let close_key = ctx.input(|i| {
         i.events.iter().any(|e| match e {
             egui::Event::Key {
@@ -296,10 +295,10 @@ fn settings(ctx: &Context, draft: &mut ViewerSettings, v: &Viewer) -> Outcome {
                 });
             ui.add_space(12.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("취소").clicked() {
+                if dialog_button(ui, "취소").clicked() {
                     outcome = Outcome::Close;
                 }
-                if ui.button("확인").clicked() {
+                if dialog_button(ui, "확인").clicked() {
                     // 대화 상자에서 고칠 수 있는 항목만 옮긴다 (창 크기 · 보기 모드 등은 그대로).
                     let mut settings = v.settings().clone();
                     settings.display.background = draft.display.background;
@@ -347,7 +346,7 @@ fn wheel_name(w: MouseWheelAction) -> &'static str {
     }
 }
 
-fn image_list(ctx: &Context, list: &mut ImageList, v: &Viewer) -> Outcome {
+fn image_list(ctx: &Context, list: &mut ImageList, v: &mut Viewer) -> Outcome {
     let mut outcome = Outcome::Open;
     let page = 15;
     ctx.input(|i| {
@@ -378,11 +377,19 @@ fn image_list(ctx: &Context, list: &mut ImageList, v: &Viewer) -> Outcome {
     let response = Modal::new(Id::unique("image_list_dialog"))
         .frame(modal_frame(ctx))
         .show(ctx, |ui| {
-            let width = (screen.width() - 120.0).clamp(360.0, 760.0);
-            let height = (screen.height() - 200.0).clamp(200.0, 640.0);
+            // C# 판(780 × 640)보다 30% 작게.
+            let width = ((screen.width() - 120.0) * 0.7).clamp(360.0, 540.0);
+            let show_strip = v.settings().thumbnail.visible;
+            let strip_height = if show_strip { STRIP_CELL.y + 24.0 } else { 0.0 };
+            let height = ((screen.height() - 200.0 - strip_height) * 0.7).clamp(140.0, 420.0);
             ui.set_width(width);
             ui.horizontal(|ui| {
-                ui.heading(format!("이미지 목록 · {}", list.title));
+                // 제목은 본문 크기로 (큰 제목 글꼴은 목록 창에 비해 너무 크다).
+                ui.label(
+                    RichText::new(format!("이미지 목록 · {}", list.title))
+                        .strong()
+                        .color(Color32::from_gray(0xE8)),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
                         RichText::new(format!("{}개", info::group(list.items.len() as u64))).weak(),
@@ -391,17 +398,19 @@ fn image_list(ctx: &Context, list: &mut ImageList, v: &Viewer) -> Outcome {
             });
             ui.add_space(6.0);
 
+            if show_strip {
+                thumbnail_strip(ui, list, v, width);
+                ui.add_space(10.0);
+            }
+
             let row_height = 22.0;
-            let name_header = list.header(
-                SortColumn::Name,
-                if comic {
-                    "페이지 / 파일명"
-                } else {
-                    "파일명"
-                },
-            );
-            let date_header = list.header(SortColumn::Date, "날짜");
-            let size_header = list.header(SortColumn::Size, "크기");
+            let name_header = if comic {
+                "페이지 / 파일명"
+            } else {
+                "파일명"
+            };
+            let date_header = "날짜";
+            let size_header = "크기";
             let scroll_row = list.scroll_to_selected.then(|| list.position());
             list.scroll_to_selected = false;
 
@@ -418,22 +427,19 @@ fn image_list(ctx: &Context, list: &mut ImageList, v: &Viewer) -> Outcome {
                 table = table.scroll_to_row(row, Some(Align::Center));
             }
             table
-                .header(row_height, |mut header| {
-                    header.col(|ui| {
-                        if ui.button(&name_header).clicked() {
-                            list.sort_by(SortColumn::Name);
-                        }
-                    });
-                    header.col(|ui| {
-                        if ui.button(&date_header).clicked() {
-                            list.sort_by(SortColumn::Date);
-                        }
-                    });
-                    header.col(|ui| {
-                        if ui.button(&size_header).clicked() {
-                            list.sort_by(SortColumn::Size);
-                        }
-                    });
+                .header(HEADER_HEIGHT, |mut header| {
+                    for (column, label, right) in [
+                        (SortColumn::Name, &name_header, false),
+                        (SortColumn::Date, &date_header, false),
+                        (SortColumn::Size, &size_header, true),
+                    ] {
+                        header.col(|ui| {
+                            let sort = (list.column == column).then_some(list.ascending);
+                            if header_cell(ui, label, sort, right) {
+                                list.sort_by(column);
+                            }
+                        });
+                    }
                 })
                 .body(|body| {
                     let count = list.items.len();
@@ -475,10 +481,10 @@ fn image_list(ctx: &Context, list: &mut ImageList, v: &Viewer) -> Outcome {
 
             ui.add_space(10.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("취소").clicked() {
+                if dialog_button(ui, "취소").clicked() {
                     outcome = Outcome::Close;
                 }
-                if ui.button("확인").clicked() {
+                if dialog_button(ui, "확인").clicked() {
                     outcome = Outcome::GoTo(list.selected);
                 }
                 ui.label(RichText::new("Enter 이동 · Esc 닫기").weak());
@@ -488,6 +494,228 @@ fn image_list(ctx: &Context, list: &mut ImageList, v: &Viewer) -> Outcome {
         outcome = Outcome::Close;
     }
     outcome
+}
+
+const HEADER_HEIGHT: f32 = 26.0;
+
+/// 대화 상자 아래쪽 버튼 (Windows 기본처럼 최소 너비 80).
+fn dialog_button(ui: &mut Ui, text: &str) -> egui::Response {
+    ui.add(egui::Button::new(text).min_size(vec2(80.0, 0.0)))
+}
+
+/// 표 머리글 칸: 평평한 배경 · 아래 테두리 · 칸 사이 구분선, 정렬 중인 열은 화살표. 누르면 true.
+fn header_cell(ui: &mut Ui, label: &str, sort: Option<bool>, align_right: bool) -> bool {
+    // 표가 칸 사이에 둔 간격까지 덮어 머리글이 한 줄로 이어지게 한다.
+    let gap = ui.spacing().item_spacing.x / 2.0;
+    let rect = ui.max_rect().expand2(vec2(gap, 0.0));
+    let response = ui.interact(rect, ui.scope_id().with(label), Sense::click());
+    let painter = ui.painter_at(rect.expand(1.0));
+    let fill = if response.is_pointer_button_down_on() {
+        Color32::from_gray(0x3A)
+    } else if response.hovered() {
+        Color32::from_gray(0x33)
+    } else {
+        Color32::from_gray(0x2B)
+    };
+    painter.rect_filled(rect, 0.0, fill);
+    let line = Stroke::new(1.0, Color32::from_gray(0x44));
+    painter.hline(rect.x_range(), rect.max.y - 0.5, line);
+    painter.vline(rect.max.x - 0.5, rect.y_range().shrink(5.0), line);
+
+    let text_color = if sort.is_some() {
+        Color32::from_gray(0xF0)
+    } else {
+        Color32::from_gray(0xC8)
+    };
+    let font = egui::FontId::proportional(12.5);
+    let galley = painter.layout_no_wrap(label.to_owned(), font, text_color);
+    let arrow_space = 14.0;
+    let padding = 8.0;
+    let x = if align_right {
+        rect.max.x - padding - galley.size().x - if sort.is_some() { arrow_space } else { 0.0 }
+    } else {
+        rect.min.x + padding
+    };
+    let text_pos = pos2(x, rect.center().y - galley.size().y / 2.0);
+    let text_right = text_pos.x + galley.size().x;
+    painter.galley(text_pos, galley, text_color);
+    if let Some(ascending) = sort {
+        // 작은 삼각형 (오름차순 ▲, 내림차순 ▼)
+        let c = pos2(text_right + 4.0 + 4.0, rect.center().y);
+        let (h, w) = (3.0, 4.0);
+        let points = if ascending {
+            vec![
+                pos2(c.x - w, c.y + h),
+                pos2(c.x + w, c.y + h),
+                pos2(c.x, c.y - h),
+            ]
+        } else {
+            vec![
+                pos2(c.x - w, c.y - h),
+                pos2(c.x + w, c.y - h),
+                pos2(c.x, c.y + h),
+            ]
+        };
+        painter.add(egui::Shape::convex_polygon(
+            points,
+            STRIP_ACCENT,
+            Stroke::NONE,
+        ));
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.clicked()
+}
+
+/// 목록 위 썸네일 칸 크기 (C# `ImageListWindow`: 96 + 안쪽 2 + 테두리 2, 좌우 2 간격).
+const STRIP_CELL: egui::Vec2 = vec2(104.0, 108.0);
+const STRIP_THUMB: f32 = 96.0;
+const STRIP_ACCENT: Color32 = Color32::from_rgb(0x4C, 0xA3, 0xFF);
+
+/// 이미지 목록 위의 썸네일 줄. 누르면 목록에서 그 이미지를 고르고, 고른 항목이 바뀌면 가운데로 옮긴다.
+fn thumbnail_strip(ui: &mut Ui, list: &mut ImageList, v: &mut Viewer, width: f32) {
+    let count = v.images.len();
+    if count == 0 {
+        return;
+    }
+    let ppp = ui.ctx().pixels_per_point();
+    // 메인 썸네일 줄과 같은 크기로 요청해야 캐시를 함께 쓴다 (다르면 전부 다시 만든다).
+    let pixel_size = (v.settings().thumbnail.size as f32 * ppp).round() as u32;
+    let cell = STRIP_CELL;
+    let total = cell.x * count as f32;
+    let inner_width = width - 12.0;
+
+    Frame::new()
+        .fill(Color32::from_rgb(0x1E, 0x1E, 0x1E))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin {
+            left: 6,
+            right: 6,
+            top: 6,
+            bottom: 2,
+        })
+        .show(ui, |ui| {
+            let mut scroll = egui::ScrollArea::horizontal()
+                .id_salt("image_list_strip")
+                .max_width(inner_width)
+                .min_scrolled_width(inner_width)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+            if list.strip_centered != Some(list.selected) {
+                list.strip_centered = Some(list.selected);
+                let x = (list.selected as f32 + 0.5) * cell.x - inner_width / 2.0;
+                scroll =
+                    scroll.horizontal_scroll_offset(x.clamp(0.0, (total - inner_width).max(0.0)));
+            }
+            let wheel_points =
+                ui.ctx().input(|i| {
+                    i.events
+                        .iter()
+                        .filter_map(|e| match e {
+                            Event::MouseWheel { unit, delta, .. } => Some(
+                                wheel::continuous_points(*unit, delta.y, cfg!(target_os = "macos")),
+                            ),
+                            _ => None,
+                        })
+                        .sum::<f32>()
+                });
+            let mut clicked = None;
+            let output = scroll.show_viewport(ui, |ui, view| {
+                if wheel_points != 0.0 && ui.rect_contains_pointer(ui.clip_rect()) {
+                    ui.scroll_with_delta(vec2(wheel_points, 0.0));
+                }
+                ui.set_height(cell.y);
+                let origin = ui.max_rect().min;
+                ui.allocate_rect(
+                    Rect::from_min_size(origin, vec2(total, cell.y)),
+                    Sense::hover(),
+                );
+                let first = (view.min.x / cell.x).floor().max(0.0) as usize;
+                let last = ((view.max.x / cell.x).ceil() as usize).min(count);
+                for index in first..last {
+                    let cell_rect =
+                        Rect::from_min_size(pos2(origin.x + index as f32 * cell.x, origin.y), cell);
+                    let card = Rect::from_min_size(
+                        cell_rect.min + vec2(2.0, 0.0),
+                        vec2(STRIP_THUMB + 8.0, STRIP_THUMB + 8.0),
+                    );
+                    let response =
+                        ui.interact(card, Id::unique(("list_thumb", index)), Sense::click());
+                    if response.clicked() {
+                        clicked = Some(index);
+                    }
+                    let selected = index == list.selected;
+                    let painter = ui.painter();
+                    let (fill, border) = if selected {
+                        (Color32::from_rgb(0x20, 0x34, 0x50), Color32::WHITE)
+                    } else if response.hovered() {
+                        (
+                            Color32::from_rgb(0x2A, 0x2A, 0x2A),
+                            Color32::from_gray(0x77),
+                        )
+                    } else {
+                        (Color32::from_rgb(0x2A, 0x2A, 0x2A), Color32::TRANSPARENT)
+                    };
+                    painter.rect_filled(card, 4.0, fill);
+                    painter.rect_stroke(card, 4.0, Stroke::new(2.0, border), StrokeKind::Inside);
+                    let image_box = card.shrink(4.0);
+                    v.request_thumbnail(index, pixel_size);
+                    match v.thumbs.get(&index) {
+                        Some(Thumb::Ready(handle, size)) => {
+                            let fit = crate::app::fit_size(
+                                vec2(size[0] as f32, size[1] as f32),
+                                image_box.size(),
+                            );
+                            // 작은 썸네일도 칸에 맞게 키운다 (C# Stretch=Uniform).
+                            let scale = (image_box.width() / fit.x).min(image_box.height() / fit.y);
+                            painter.image(
+                                handle.id(),
+                                Rect::from_center_size(image_box.center(), fit * scale.max(1.0)),
+                                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                        }
+                        _ => {
+                            if let Some(info) = v.images.get(index) {
+                                let galley = painter.layout(
+                                    info.name.clone(),
+                                    egui::FontId::proportional(10.0),
+                                    Color32::from_gray(0x80),
+                                    image_box.width() - 8.0,
+                                );
+                                let pos = image_box.center() - galley.size() / 2.0;
+                                painter.with_clip_rect(image_box).galley(
+                                    pos,
+                                    galley,
+                                    Color32::GRAY,
+                                );
+                            }
+                        }
+                    }
+                    // 지금 보고 있는 이미지 표시 (아래 가운데 점)
+                    if index == list.current {
+                        painter.circle_filled(
+                            pos2(card.center().x, cell_rect.max.y - 2.5),
+                            2.5,
+                            STRIP_ACCENT,
+                        );
+                    }
+                    if response.hovered()
+                        && let Some(info) = v.images.get(index)
+                    {
+                        response.on_hover_text(&info.name);
+                    }
+                }
+                first..last
+            });
+            v.dialog_thumb_range = Some(output.inner);
+            if let Some(index) = clicked {
+                list.selected = index;
+                // 목록도 그 항목으로 옮긴다. 썸네일 줄은 누른 자리를 그대로 둔다.
+                list.scroll_to_selected = true;
+                list.strip_centered = Some(index);
+            }
+        });
 }
 
 fn shortcuts(ctx: &Context) -> Outcome {
@@ -511,7 +739,7 @@ fn shortcuts(ctx: &Context) -> Outcome {
                 });
             ui.add_space(10.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("닫기").clicked() {
+                if dialog_button(ui, "닫기").clicked() {
                     outcome = Outcome::Close;
                 }
             });
@@ -554,7 +782,7 @@ fn about(ctx: &Context, v: &Viewer) -> Outcome {
             );
             ui.add_space(10.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("닫기").clicked() {
+                if dialog_button(ui, "닫기").clicked() {
                     outcome = Outcome::Close;
                 }
             });

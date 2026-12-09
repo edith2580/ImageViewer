@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use egui::{FontData, FontDefinitions, FontFamily};
+use egui::{FontData, FontDefinitions, FontFamily, FontTweak};
 use iv_color::DisplayColorInfo;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -13,16 +13,25 @@ static ICON_PNG: &[u8] = include_bytes!("../assets/ImageViewer.png");
 /// 굵은 글꼴 계열 이름.
 pub const BOLD: &str = "bold";
 
+/// 나눔고딕은 한글 · 대문자가 글꼴 줄 상자(ascent 0.844, descent 0.156)의 가운데보다 조금 위에 놓여
+/// 버튼 · 메뉴 글자가 위로 치우쳐 보인다. 글자만 살짝 내린다 (줄 배치는 그대로).
+fn nanum_tweak() -> FontTweak {
+    FontTweak {
+        y_offset_factor: 0.06,
+        ..Default::default()
+    }
+}
+
 /// 나눔고딕을 기본 글꼴로 쓴다 (기호 · 그림 문자는 egui 기본 글꼴로 대신 그린다).
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
         "nanum".into(),
-        Arc::new(FontData::from_static(NANUM_REGULAR)),
+        Arc::new(FontData::from_static(NANUM_REGULAR).tweak(nanum_tweak())),
     );
     fonts.font_data.insert(
         "nanum-bold".into(),
-        Arc::new(FontData::from_static(NANUM_BOLD)),
+        Arc::new(FontData::from_static(NANUM_BOLD).tweak(nanum_tweak())),
     );
     let fallback: Vec<String> = fonts
         .families
