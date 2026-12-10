@@ -169,7 +169,7 @@ cargo build --release -p iv-app          # target/release/imageviewer(.exe)
   탐색기 메뉴 등록은 구성 요소 페이지의 선택 항목으로 동의를 받는다. v1.x 설치 위에 그대로 덮어 설치한다.
 - 제거 시 탐색기 메뉴 키(이미지 확장자 포함), 시작 메뉴 · 바탕 화면 바로 가기, 설치 폴더, 프로그램 추가/제거 정보를 삭제한다.
   사용자 설정(`%LOCALAPPDATA%\ImageViewer`)은 남긴다.
-- macOS 는 GitHub 비밀값(`MACOS_CERT_P12_BASE64` 등)이 있으면 Developer ID 로 서명 · 공증하고, 없으면 임시(ad-hoc) 서명한다.
+- macOS 는 GitHub 비밀값(`MACOS_CERT_P12_BASE64` 등)이 있으면 Developer ID 로 서명 · 공증하고, 없으면 임시(ad-hoc) 서명한다 비밀값 준비는 [packaging/macos/SIGNING.md](packaging/macos/SIGNING.md).
 - MSI 패키지는 v2.0 부터 만들지 않는다.
 
 ## 자동 업데이트
@@ -301,7 +301,7 @@ crates/iv-shell/      탐색기 메뉴 · Windows 기본 앱 등록, Linux 데�
 crates/iv-update/     릴리스 확인 · 서명 검증 · 다운로드 · 설치 / 포터블 교체
 crates/iv-app/        실행 파일 imageviewer: egui UI (창 · 메뉴 · 하단 바 · 대화 상자 · 단축키)
 vendor/avif-decode/   asm 기본 기능을 끈 avif-decode 사본
-packaging/            windows/ (build.ps1, NSIS), macos/ (.app · dmg), linux/ (AppImage · tar.gz)
+packaging/            windows/ (build.ps1, NSIS), macos/ (.app · dmg, 서명 안내 SIGNING.md), linux/ (AppImage · tar.gz)
 .github/workflows/    release.yml: 빌드 · 서명 · GitHub 릴리스
 ```
 
