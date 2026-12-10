@@ -19,8 +19,10 @@ use iv_core::{
 use iv_shell::ShellIntegration;
 
 use crate::dialogs::{self, Dialog};
+use crate::icons::{Icon, Icons, MENU_ICON_COLOR, MENU_ICON_SIZE};
 use crate::info;
 use crate::keyboard::{self, DeferredDialogAction, KeyUpActionGate, Mods, ShortcutAction, TopMenu};
+use crate::menu::{self, MenuKeys};
 use crate::message_box::{MessageAction, MessageBox};
 use crate::platform;
 use crate::titlebar;
@@ -29,8 +31,9 @@ use crate::viewer::{PendingConfirm, Thumb, Viewer};
 use crate::wheel::{self, WheelStepFilter};
 
 const ACCENT: Color32 = Color32::from_rgb(0x4C, 0xA3, 0xFF);
-/// 고정 해제한 바를 보이게 하는 가장자리 영역 (포인트).
-const MIN_REVEAL_ZONE: f32 = 8.0;
+/// 고정 해제한 바를 보이게 하는 가장자리 영역의 최소 높이 (C# `MinRevealZone`).
+/// 실제 영역은 각 바가 차지하는 높이만큼이다 (숨어 있어도 마지막으로 잰 높이를 쓴다).
+const MIN_REVEAL_ZONE: f32 = 24.0;
 /// 모니터 색 프로필을 다시 확인하기까지 창 이동 후 기다리는 시간.
 const DISPLAY_COLOR_DELAY: Duration = Duration::from_millis(400);
 /// 설정이 바뀐 뒤 저장하기까지 기다리는 시간.
@@ -44,7 +47,7 @@ const INFO_COLUMN_GAP: f32 = 12.0;
 /// OSD 안쪽 여백 (좌우, 위아래).
 const OSD_MARGIN: Vec2 = vec2(22.0, 10.0);
 /// 메뉴 최소 너비.
-const MENU_WIDTH: f32 = 220.0;
+const MENU_WIDTH: f32 = 250.0;
 
 pub struct App {
     v: Viewer,
@@ -58,6 +61,11 @@ pub struct App {
     pan: Option<(Pos2, Vec2)>,
     top_bar_height: f32,
     bottom_bar_rect: Rect,
+    /// 상단 바 높이 / 하단 바가 창 아래에서 차지하는 높이. 숨어 있을 때도 불러내는 영역으로 쓴다 (C# `_topBarExtent`, `_bottomBarExtent`).
+    top_bar_extent: f32,
+    bottom_bar_extent: f32,
+    /// 창 안에서 마지막으로 본 마우스 위치. 바 영역에서 창 밖으로 나가도 바를 그대로 둔다 (C# `OnWindowPointerExited`).
+    last_pointer: Option<Pos2>,
     last_title: String,
     start_path: Option<PathBuf>,
     /// 탐색기 메뉴 · 기본 앱 · 데스크톱 엔트리 등록.
@@ -68,6 +76,8 @@ pub struct App {
     messages: VecDeque<MessageBox>,
     /// 업데이트 확인 · 알림 · 설치.
     updater: Updater,
+    icons: Icons,
+    menu_keys: MenuKeys,
     started: bool,
     checker: Option<TextureHandle>,
     window: Option<isize>,
@@ -115,12 +125,17 @@ impl App {
             pan: None,
             top_bar_height: 0.0,
             bottom_bar_rect: Rect::NOTHING,
+            top_bar_extent: 70.0,
+            bottom_bar_extent: 170.0,
+            last_pointer: None,
             last_title: String::new(),
             start_path,
             shell: ShellIntegration::new(platform::ICON_PNG),
             shell_action: None,
             messages: start_error.map(MessageBox::info).into_iter().collect(),
             updater: Updater::new(&cc.egui_ctx, &store_update),
+            icons: Icons::default(),
+            menu_keys: MenuKeys::new(cfg!(target_os = "macos")),
             started: false,
             checker: None,
             window,
@@ -245,6 +260,7 @@ impl App {
             A::FilterSmoothSharpen => v.set_filter(ImageFilter::SmoothSharpen),
             A::ZoomIn => v.zoom_step(true, None),
             A::ZoomOut => v.zoom_step(false, None),
+            A::ResetZoom => v.zoom_reset(),
             A::ToggleSlideShow => v.toggle_slideshow(),
             A::OpenImageList => self.deferred = Some(DeferredDialogAction::OpenImageList),
             A::DeleteFile => self.deferred = Some(DeferredDialogAction::DeleteFile),
@@ -760,32 +776,37 @@ impl App {
         let ctx = ui.ctx().clone();
         let open = self.open_menu.take();
         egui::MenuBar::new().ui(ui, |ui| {
+            // egui 메뉴 바 스타일은 제목 좌우 여백이 2px 이다. 제목 칸(마우스를 올렸을 때 칠해지는 곳)을 넓힌다.
+            ui.spacing_mut().button_padding = vec2(10.0, 4.0);
+            ui.spacing_mut().item_spacing.x = 2.0;
             let r = ui
-                .menu_button(menu_title("파일", 'F', self.is_mac), |ui| {
-                    self.file_menu(ui)
-                })
+                .menu_button(
+                    self.menu_title(&ctx, Icon::FolderOpen, "파일", 'F'),
+                    |ui| self.file_menu(ui),
+                )
                 .response;
             open_if(&ctx, &r, open == Some(TopMenu::File));
             let r = ui
-                .menu_button(menu_title("보기", 'V', self.is_mac), |ui| {
+                .menu_button(self.menu_title(&ctx, Icon::View, "보기", 'V'), |ui| {
                     self.view_menu(ui)
                 })
                 .response;
             open_if(&ctx, &r, open == Some(TopMenu::View));
             let r = ui
-                .menu_button(menu_title("필터", 'T', self.is_mac), |ui| {
+                .menu_button(self.menu_title(&ctx, Icon::Filter, "필터", 'T'), |ui| {
                     self.filter_menu(ui)
                 })
                 .response;
             open_if(&ctx, &r, open == Some(TopMenu::Filter));
             let r = ui
-                .menu_button(menu_title("슬라이드쇼", 'S', self.is_mac), |ui| {
-                    self.slideshow_menu(ui)
-                })
+                .menu_button(
+                    self.menu_title(&ctx, Icon::Slideshow, "슬라이드쇼", 'S'),
+                    |ui| self.slideshow_menu(ui),
+                )
                 .response;
             open_if(&ctx, &r, open == Some(TopMenu::SlideShow));
             let r = ui
-                .menu_button(menu_title("설정", 'O', self.is_mac), |ui| {
+                .menu_button(self.menu_title(&ctx, Icon::Settings, "설정", 'O'), |ui| {
                     self.settings_menu(ui)
                 })
                 .response;
@@ -801,203 +822,182 @@ impl App {
         });
     }
 
+    // 하위 메뉴 항목의 액세스 키(괄호 안 글자)는 메뉴마다 겹치지 않게 정한다. C# 판에 있던 글자는 그대로 쓴다.
+
     fn file_menu(&mut self, ui: &mut Ui) {
-        ui.set_min_width(MENU_WIDTH);
-        if item(ui, "파일 열기...", "Ctrl+O") {
+        menu::body(ui, MENU_WIDTH);
+        let k = &mut self.menu_keys;
+        if k.item(ui, "파일 열기...", 'O', "Ctrl+O") {
             self.deferred = Some(DeferredDialogAction::OpenFile);
         }
-        if item(ui, "폴더 열기...", "Ctrl+Shift+O") {
+        if k.item(ui, "폴더 열기...", 'D', "Ctrl+Shift+O") {
             self.deferred = Some(DeferredDialogAction::OpenFolder);
         }
         ui.separator();
-        let has_images = !self.v.images.is_empty();
-        if ui
-            .add_enabled(
-                has_images,
-                egui::Button::new("이미지 목록...").shortcut_text("Enter"),
-            )
-            .clicked()
-        {
+        if k.item_enabled(
+            ui,
+            !self.v.images.is_empty(),
+            "이미지 목록...",
+            'L',
+            "Enter",
+        ) {
             self.deferred = Some(DeferredDialogAction::OpenImageList);
         }
-        if ui
-            .add_enabled(
-                self.v.can_delete(),
-                egui::Button::new("휴지통으로 이동").shortcut_text("Del"),
-            )
-            .clicked()
-        {
+        if k.item_enabled(ui, self.v.can_delete(), "휴지통으로 이동", 'R', "Del") {
             self.deferred = Some(DeferredDialogAction::DeleteFile);
         }
         ui.separator();
         let has_source = self.v.source.is_some();
-        if ui
-            .add_enabled(
-                has_source,
-                egui::Button::new("이전 폴더 · 압축 파일").shortcut_text("["),
-            )
-            .clicked()
-        {
+        if k.item_enabled(ui, has_source, "이전 폴더 · 압축 파일", 'P', "[") {
             self.v.open_adjacent_source(-1);
         }
-        if ui
-            .add_enabled(
-                has_source,
-                egui::Button::new("다음 폴더 · 압축 파일").shortcut_text("]"),
-            )
-            .clicked()
-        {
+        if k.item_enabled(ui, has_source, "다음 폴더 · 압축 파일", 'N', "]") {
             self.v.open_adjacent_source(1);
         }
         ui.separator();
-        if item(ui, "종료", "Esc") {
+        if k.item(ui, "종료", 'X', "Esc") {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }
     }
 
     fn view_menu(&mut self, ui: &mut Ui) {
-        ui.set_min_width(MENU_WIDTH);
+        menu::body(ui, MENU_WIDTH);
         let ctx = ui.ctx().clone();
+        let reset_zoom = if self.is_mac { "Cmd+0" } else { "Ctrl+0" };
+        let k = &mut self.menu_keys;
         let mode = self.v.settings().display.mode;
-        for (m, label, key) in [
-            (DisplayMode::Original, "원본 크기", "0"),
-            (DisplayMode::FitWidth, "너비 맞춤", "7"),
-            (DisplayMode::FitHeight, "높이 맞춤", "8"),
-            (DisplayMode::Fill, "화면 맞춤", "9"),
+        for (m, label, access, key) in [
+            (DisplayMode::Original, "원본 크기", 'O', "0"),
+            (DisplayMode::FitWidth, "너비 맞춤", 'W', "7"),
+            (DisplayMode::FitHeight, "높이 맞춤", 'H', "8"),
+            (DisplayMode::Fill, "화면 맞춤", 'F', "9"),
         ] {
-            if ui
-                .add(egui::Button::selectable(mode == m, label).shortcut_text(key))
-                .clicked()
-            {
+            if k.selectable(ui, mode == m, label, access, key) {
                 self.v.set_display_mode(m);
             }
         }
         ui.separator();
-        if item(ui, "확대", "+") {
+        if k.item(ui, "확대", 'I', "+") {
             self.v.zoom_step(true, None);
         }
-        if item(ui, "축소", "-") {
+        if k.item(ui, "축소", 'U', "-") {
             self.v.zoom_step(false, None);
         }
-        if item(ui, "배율 초기화", "") {
+        if k.item(ui, "배율 초기화", 'R', reset_zoom) {
             self.v.zoom_reset();
         }
         ui.separator();
-        if item(ui, "오른쪽으로 회전", "R") {
+        if k.item(ui, "오른쪽으로 회전", 'G', "R") {
             self.v.apply_transform(ImageTransform::rotate_clockwise);
         }
-        if item(ui, "왼쪽으로 회전", "L") {
+        if k.item(ui, "왼쪽으로 회전", 'L', "L") {
             self.v
                 .apply_transform(ImageTransform::rotate_counter_clockwise);
         }
-        if item(ui, "좌우 반전", "H") {
+        if k.item(ui, "좌우 반전", 'Z', "H") {
             self.v.apply_transform(ImageTransform::flip_horizontally);
         }
-        if item(ui, "상하 반전", "V") {
+        if k.item(ui, "상하 반전", 'V', "V") {
             self.v.apply_transform(ImageTransform::flip_vertically);
         }
         ui.separator();
         let comic = self.v.is_comic();
-        if ui
-            .add(egui::Button::selectable(comic, "코믹 뷰어 (2페이지)").shortcut_text("C"))
-            .clicked()
-        {
+        if k.selectable(ui, comic, "코믹 뷰어 (2페이지)", 'C', "C") {
             self.v.toggle_comic_mode();
         }
-        if item(ui, "코믹 페이지 방향 전환", "D") {
+        if k.item(ui, "코믹 페이지 방향 전환", 'D', "D") {
             self.v.toggle_comic_direction();
         }
-        if ui
-            .add_enabled(
-                comic,
-                egui::Button::new("빈 페이지 넣기 · 빼기").shortcut_text("B"),
-            )
-            .clicked()
-        {
+        if k.item_enabled(ui, comic, "빈 페이지 넣기 · 빼기", 'B', "B") {
             self.v.toggle_comic_blank_page();
         }
         ui.separator();
         let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-        if ui
-            .add(egui::Button::selectable(fullscreen, "전체 화면").shortcut_text("Alt+Enter"))
-            .clicked()
-        {
+        if k.selectable(ui, fullscreen, "전체 화면", 'S', "Alt+Enter") {
             toggle_fullscreen(&ctx);
         }
         let d = self.v.settings().display.clone();
         let mut info_visible = d.info_panel_visible;
-        if ui.checkbox(&mut info_visible, "정보 패널 (Tab)").changed() {
+        if k.check(ui, &mut info_visible, "정보 패널", 'N', "Tab") {
             self.v.settings_mut().display.info_panel_visible = info_visible;
         }
+        let mut both = d.top_bar_pinned && d.bottom_bar_pinned;
+        if k.check(ui, &mut both, "상단 · 하단 바 고정", 'M', "`") {
+            self.v.settings_mut().display.top_bar_pinned = both;
+            self.v.settings_mut().display.bottom_bar_pinned = both;
+        }
         let mut top = d.top_bar_pinned;
-        if ui.checkbox(&mut top, "상단 바 고정").changed() {
+        if k.check(ui, &mut top, "상단 바 고정", 'A', "") {
             self.v.settings_mut().display.top_bar_pinned = top;
         }
         let mut bottom = d.bottom_bar_pinned;
-        if ui.checkbox(&mut bottom, "하단 바 고정").changed() {
+        if k.check(ui, &mut bottom, "하단 바 고정", 'P', "") {
             self.v.settings_mut().display.bottom_bar_pinned = bottom;
         }
         let mut thumbs = self.v.settings().thumbnail.visible;
-        if ui.checkbox(&mut thumbs, "썸네일 목록").changed() {
+        if k.check(ui, &mut thumbs, "썸네일 목록", 'T', "") {
             self.v.settings_mut().thumbnail.visible = thumbs;
         }
         let mut play = d.play_animations;
-        if ui.checkbox(&mut play, "애니메이션 재생").changed() {
+        if k.check(ui, &mut play, "애니메이션 재생", 'E', "") {
             self.v.settings_mut().display.play_animations = play;
             self.v.stop_animation();
             self.v.load_current(false);
         }
-        ui.menu_button("배경", |ui| {
-            ui.set_min_width(MENU_WIDTH * 0.7);
-            for (b, label) in [
-                (ViewerBackground::Black, "검정"),
-                (ViewerBackground::DarkGray, "어두운 회색"),
-                (ViewerBackground::Gray, "회색"),
-                (ViewerBackground::White, "흰색"),
-                (ViewerBackground::Checkerboard, "체크무늬"),
+        ui.separator();
+        let text = k.submenu(ui, "배경", 'K');
+        ui.menu_button(text, |ui| {
+            menu::body(ui, MENU_WIDTH * 0.7);
+            for (b, label, access) in [
+                (ViewerBackground::Black, "검정", 'B'),
+                (ViewerBackground::DarkGray, "어두운 회색", 'D'),
+                (ViewerBackground::Gray, "회색", 'G'),
+                (ViewerBackground::White, "흰색", 'W'),
+                (ViewerBackground::Checkerboard, "체크무늬", 'C'),
             ] {
-                if ui.radio(d.background == b, label).clicked() {
+                if self.menu_keys.radio(ui, d.background == b, label, access) {
                     self.v.settings_mut().display.background = b;
                 }
             }
         });
-        ui.menu_button("색 관리", |ui| {
-            ui.set_min_width(MENU_WIDTH);
-            for m in [
-                ColorManagementMode::Auto,
-                ColorManagementMode::Srgb,
-                ColorManagementMode::DisplayP3,
-                ColorManagementMode::AdobeRgb,
+        let text = self.menu_keys.submenu(ui, "색 관리", 'Y');
+        ui.menu_button(text, |ui| {
+            menu::body(ui, MENU_WIDTH);
+            for (m, access) in [
+                (ColorManagementMode::Auto, 'A'),
+                (ColorManagementMode::Srgb, 'S'),
+                (ColorManagementMode::DisplayP3, 'P'),
+                (ColorManagementMode::AdobeRgb, 'R'),
             ] {
-                if ui
-                    .radio(d.color_mode == m, info::color_mode_name(m))
-                    .clicked()
+                if self
+                    .menu_keys
+                    .radio(ui, d.color_mode == m, info::color_mode_name(m), access)
                     && d.color_mode != m
                 {
                     self.v.set_color_mode(m);
                 }
             }
             ui.separator();
-            ui.label(RichText::new(format!("현재: {}", self.v.color.status_text())).weak());
+            menu::note(ui, format!("현재: {}", self.v.color.status_text()));
         });
     }
 
     fn filter_menu(&mut self, ui: &mut Ui) {
-        ui.set_min_width(MENU_WIDTH);
+        menu::body(ui, MENU_WIDTH);
         let current = self.v.settings().display.filter;
-        for (f, key) in [
-            (ImageFilter::None, "U"),
-            (ImageFilter::Smooth, "I"),
-            (ImageFilter::SmoothSharpen, "S"),
+        for (f, access, key) in [
+            (ImageFilter::None, 'N', "U"),
+            (ImageFilter::Smooth, 'S', "I"),
+            (ImageFilter::SmoothSharpen, 'A', "S"),
         ] {
             let label = if f == ImageFilter::None {
                 "없음"
             } else {
                 info::filter_name(f)
             };
-            if ui
-                .add(egui::Button::selectable(current == f, label).shortcut_text(key))
-                .clicked()
+            if self
+                .menu_keys
+                .selectable(ui, current == f, label, access, key)
             {
                 self.v.set_filter(f);
             }
@@ -1005,82 +1005,94 @@ impl App {
     }
 
     fn slideshow_menu(&mut self, ui: &mut Ui) {
-        ui.set_min_width(MENU_WIDTH);
+        menu::body(ui, MENU_WIDTH);
+        let k = &mut self.menu_keys;
         let playing = self.v.slideshow_playing;
-        if item(ui, if playing { "정지" } else { "시작" }, "Space") {
+        if k.item(ui, if playing { "정지" } else { "시작" }, 'P', "Space") {
             self.v.toggle_slideshow();
         }
         ui.separator();
         let s = self.v.settings().slideshow.clone();
         let mut seconds = s.interval_seconds;
-        ui.horizontal(|ui| {
-            ui.label("간격");
-            if ui
-                .add(egui::Slider::new(&mut seconds, 5..=90).suffix("초"))
-                .changed()
-            {
-                self.v.set_slideshow_interval(seconds);
-            }
-        });
-        for m in [SlideShowMode::Sequential, SlideShowMode::Random] {
-            if ui
-                .radio(s.mode == m, crate::viewer::slideshow_mode_name(m))
-                .clicked()
-            {
+        let label = k.label("간격", 'I');
+        let focus = k.focus_key(ui, 'I');
+        let slider = ui
+            .horizontal(|ui| {
+                menu::indent(ui);
+                ui.label(label);
+                ui.add(egui::Slider::new(&mut seconds, 5..=90).suffix("초"))
+            })
+            .inner;
+        if focus {
+            slider.request_focus();
+        }
+        if slider.changed() {
+            self.v.set_slideshow_interval(seconds);
+        }
+        for (m, access) in [
+            (SlideShowMode::Sequential, 'Q'),
+            (SlideShowMode::Random, 'R'),
+        ] {
+            if k.radio(
+                ui,
+                s.mode == m,
+                crate::viewer::slideshow_mode_name(m),
+                access,
+            ) {
                 self.v.set_slideshow_mode(m);
             }
         }
         let mut repeat = s.repeat;
-        if ui.checkbox(&mut repeat, "끝나면 처음부터 반복").changed() {
+        if k.check(ui, &mut repeat, "끝나면 처음부터 반복", 'L', "") {
             self.v.set_slideshow_repeat(repeat);
         }
     }
 
     fn settings_menu(&mut self, ui: &mut Ui) {
-        ui.set_min_width(MENU_WIDTH);
-        if item(ui, "설정...", if self.is_mac { "Cmd+," } else { "" }) {
+        menu::body(ui, MENU_WIDTH);
+        let k = &mut self.menu_keys;
+        if k.item(ui, "설정...", 'S', if self.is_mac { "Cmd+," } else { "" }) {
             self.deferred = Some(DeferredDialogAction::OpenSettings);
         }
-        if item(ui, "단축키 안내", "") {
+        if k.item(ui, "단축키 안내", 'K', "") {
             self.dialog = Some(Dialog::Shortcuts);
         }
-        if item(ui, "정보", "") {
+        if k.item(ui, "정보...", 'A', "") {
             self.dialog = Some(Dialog::About);
         }
     }
 
     fn context_menu(&mut self, ui: &mut Ui) {
-        ui.set_min_width(MENU_WIDTH);
-        if item(ui, "파일 열기...", "Ctrl+O") {
+        menu::body(ui, MENU_WIDTH);
+        let k = &mut self.menu_keys;
+        if k.item(ui, "파일 열기...", 'O', "Ctrl+O") {
             self.deferred = Some(DeferredDialogAction::OpenFile);
         }
-        if item(ui, "폴더 열기...", "Ctrl+Shift+O") {
+        if k.item(ui, "폴더 열기...", 'D', "Ctrl+Shift+O") {
             self.deferred = Some(DeferredDialogAction::OpenFolder);
         }
-        if ui
-            .add_enabled(
-                !self.v.images.is_empty(),
-                egui::Button::new("이미지 목록...").shortcut_text("Enter"),
-            )
-            .clicked()
-        {
+        if k.item_enabled(
+            ui,
+            !self.v.images.is_empty(),
+            "이미지 목록...",
+            'L',
+            "Enter",
+        ) {
             self.deferred = Some(DeferredDialogAction::OpenImageList);
         }
         ui.separator();
-        ui.menu_button("보기", |ui| self.view_menu(ui));
-        ui.menu_button("필터", |ui| self.filter_menu(ui));
-        ui.menu_button("슬라이드쇼", |ui| self.slideshow_menu(ui));
+        let text = k.submenu(ui, "보기", 'V');
+        ui.menu_button(text, |ui| self.view_menu(ui));
+        let text = self.menu_keys.submenu(ui, "필터", 'T');
+        ui.menu_button(text, |ui| self.filter_menu(ui));
+        let text = self.menu_keys.submenu(ui, "슬라이드쇼", 'S');
+        ui.menu_button(text, |ui| self.slideshow_menu(ui));
         ui.separator();
-        if ui
-            .add_enabled(
-                self.v.can_delete(),
-                egui::Button::new("휴지통으로 이동").shortcut_text("Del"),
-            )
-            .clicked()
-        {
+        let k = &mut self.menu_keys;
+        if k.item_enabled(ui, self.v.can_delete(), "휴지통으로 이동", 'R', "Del") {
             self.deferred = Some(DeferredDialogAction::DeleteFile);
         }
-        if item(ui, "설정...", "") {
+        if k.item(ui, "설정...", 'E', "") {
             self.deferred = Some(DeferredDialogAction::OpenSettings);
         }
     }
@@ -1633,12 +1645,32 @@ impl eframe::App for App {
         // 메뉴가 열려 있으면 메뉴 탐색 키(Esc · 화살표 · Tab · Enter · Space)만 메뉴에 남기고,
         // 나머지 단축키는 메인 창이 실행한다 (실행하면 메뉴를 닫는다).
         let menu_open = egui::Popup::is_any_open(ctx);
+        self.menu_keys.begin_frame();
         // egui 가 Tab · 화살표를 포커스 이동에 쓰지 않도록 키 이벤트를 가져온다.
         let mut keys = Vec::new();
         raw.events.retain(|e| match e {
             Event::Key { key, .. } => {
                 if menu_open && keyboard::is_menu_navigation_key(*key) {
                     return true;
+                }
+                // 메뉴가 열려 있을 때 수식키 없이 누른 글자 · 숫자는 메뉴 항목의 액세스 키다.
+                if let Event::Key {
+                    physical_key,
+                    pressed,
+                    modifiers,
+                    ..
+                } = e
+                    && menu_open
+                    && !(modifiers.ctrl || modifiers.alt || modifiers.mac_cmd)
+                {
+                    if *pressed && self.menu_keys.press(physical_key.unwrap_or(*key)) {
+                        ctx.request_repaint();
+                    }
+                    if physical_key.is_some_and(|k| self.menu_keys.is_access_key(k))
+                        || self.menu_keys.is_access_key(*key)
+                    {
+                        return false;
+                    }
                 }
                 keys.push(e.clone());
                 false
@@ -1682,14 +1714,21 @@ impl eframe::App for App {
         self.track_window(&ctx);
 
         let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-        let pointer = ctx.input(|i| i.pointer.hover_pos());
         let screen = ctx.content_rect();
+        // 마우스가 창 밖으로 나가면 마지막 위치를 쓴다: 바 영역에서 나갔으면 바를 그대로 두고,
+        // 그 밖에서 나갔으면 숨긴다.
+        let hover = ctx.input(|i| i.pointer.hover_pos());
+        if hover.is_some() {
+            self.last_pointer = hover;
+        }
+        let pointer = hover.or(self.last_pointer);
         let d = self.v.settings().display.clone();
         let top_pinned = d.top_bar_pinned && !fullscreen;
-        let near_top =
-            pointer.is_some_and(|p| p.y <= screen.min.y + MIN_REVEAL_ZONE.max(self.top_bar_height));
+        let top_zone = MIN_REVEAL_ZONE.max(self.top_bar_extent);
+        let bottom_zone = MIN_REVEAL_ZONE.max(self.bottom_bar_extent);
+        let near_top = pointer.is_some_and(|p| p.y <= screen.min.y + top_zone);
         let near_bottom = pointer.is_some_and(|p| {
-            p.y >= screen.max.y - MIN_REVEAL_ZONE || self.bottom_bar_rect.expand(8.0).contains(p)
+            p.y >= screen.max.y - bottom_zone || self.bottom_bar_rect.expand(8.0).contains(p)
         });
         let menu_open = egui::Popup::is_any_open(&ctx) || self.open_menu.is_some();
 
@@ -1699,6 +1738,7 @@ impl eframe::App for App {
                 .resizable(false)
                 .show(ui, |ui| self.top_bar(ui));
             self.top_bar_height = r.response.rect.height();
+            self.top_bar_extent = self.top_bar_height;
         }
 
         egui::CentralPanel::default()
@@ -1717,6 +1757,7 @@ impl eframe::App for App {
                     });
                 });
             self.top_bar_height = r.response.rect.height();
+            self.top_bar_extent = self.top_bar_height;
         } else if !top_pinned {
             self.top_bar_height = 0.0;
         }
@@ -1724,6 +1765,9 @@ impl eframe::App for App {
         let bottom_visible = (d.bottom_bar_pinned && !fullscreen) || near_bottom;
         if bottom_visible && (self.v.source.is_some() || d.bottom_bar_pinned) {
             self.bottom_bar(&ctx, viewport);
+            if self.bottom_bar_rect.is_positive() {
+                self.bottom_bar_extent = screen.max.y - self.bottom_bar_rect.min.y;
+            }
         } else {
             self.bottom_bar_rect = Rect::NOTHING;
         }
@@ -1790,6 +1834,22 @@ fn toggle_fullscreen(ctx: &egui::Context) {
 }
 
 /// 상단 메뉴 제목. Windows · Linux 는 Alt 단축 문자를 붙인다 (예: "파일(F)").
+impl App {
+    /// 상단 메뉴 제목: C# 판처럼 아이콘(15×15, #7DB4FF) 뒤에 이름 · 액세스 키.
+    fn menu_title(
+        &mut self,
+        ctx: &egui::Context,
+        icon: Icon,
+        name: &str,
+        access_key: char,
+    ) -> (egui::Image<'static>, String) {
+        (
+            self.icons.image(ctx, icon, MENU_ICON_SIZE, MENU_ICON_COLOR),
+            menu_title(name, access_key, self.is_mac),
+        )
+    }
+}
+
 fn menu_title(name: &str, access_key: char, is_mac: bool) -> String {
     if is_mac {
         name.to_owned()
@@ -1859,11 +1919,6 @@ fn apply_style(style: &mut egui::Style) {
         ),
     ]
     .into();
-}
-
-fn item(ui: &mut Ui, label: &str, shortcut: &str) -> bool {
-    ui.add(egui::Button::new(label).shortcut_text(shortcut))
-        .clicked()
 }
 
 /// 바 고정 토글 (C# `PinToggleButton`). 눌러서 바뀌면 true.

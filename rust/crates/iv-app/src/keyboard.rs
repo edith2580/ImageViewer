@@ -37,6 +37,7 @@ pub enum ShortcutAction {
     FilterSmoothSharpen,
     ZoomIn,
     ZoomOut,
+    ResetZoom,
     ToggleSlideShow,
     DeleteFile,
     OpenSettings,
@@ -118,8 +119,13 @@ pub fn get_action(key: Key, m: Mods) -> Option<ShortcutAction> {
             Key::Backspace => Some(A::DeleteFile),
             Key::Plus | Key::Equals => Some(A::ZoomIn),
             Key::Minus => Some(A::ZoomOut),
+            Key::Num0 => Some(A::ResetZoom),
             _ => None,
         };
+    }
+    // 배율 초기화 (C# 판 Ctrl+0)
+    if m.ctrl && !m.alt && !m.shift && !m.meta && key == Key::Num0 {
+        return Some(A::ResetZoom);
     }
     // Ctrl/Alt/Meta 조합은 메뉴 · OS 기본 단축키에 양보한다.
     if m.ctrl || m.alt || m.meta {

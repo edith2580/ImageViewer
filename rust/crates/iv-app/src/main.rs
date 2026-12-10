@@ -8,8 +8,10 @@
 mod adjacent;
 mod app;
 mod dialogs;
+mod icons;
 mod info;
 mod keyboard;
+mod menu;
 mod message_box;
 mod platform;
 mod playback;

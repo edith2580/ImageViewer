@@ -85,6 +85,8 @@ impl Dialog {
             column: SortColumn::Name,
             ascending: true,
             scroll_to_selected: true,
+            center_selected: true,
+            settle_frames: SETTLE_FRAMES,
             strip_centered: None,
         };
         list.sort();
@@ -108,6 +110,9 @@ pub struct ListItem {
     supported: bool,
 }
 
+/// 목록을 열거나 정렬한 뒤 가운데 맞춤을 다시 요청하는 프레임 수.
+const SETTLE_FRAMES: u8 = 3;
+
 pub struct ImageList {
     title: String,
     items: Vec<ListItem>,
@@ -117,6 +122,11 @@ pub struct ImageList {
     column: SortColumn,
     ascending: bool,
     scroll_to_selected: bool,
+    /// 고른 항목을 목록 가운데로 옮길지 (열 때 · 정렬할 때). 키로 옮길 때는 보이는 만큼만 움직인다.
+    center_selected: bool,
+    /// 열거나 정렬한 뒤 몇 프레임 동안 가운데 맞춤을 다시 요청한다. egui 는 새 창의 첫 프레임을
+    /// 크기 재기용으로 보이지 않게 그리므로, 그때 한 요청만으로는 첫 화면이 맨 위에서 시작할 수 있다.
+    settle_frames: u8,
     /// 썸네일 줄을 마지막으로 가운데 맞춘 항목.
     strip_centered: Option<usize>,
 }
@@ -143,6 +153,8 @@ impl ImageList {
             }
         });
         self.scroll_to_selected = true;
+        self.center_selected = true;
+        self.settle_frames = SETTLE_FRAMES;
     }
 
     fn sort_by(&mut self, column: SortColumn) {
@@ -169,6 +181,7 @@ impl ImageList {
         let pos = (self.position() as i64 + delta).clamp(0, self.items.len() as i64 - 1);
         self.selected = self.items[pos as usize].index;
         self.scroll_to_selected = true;
+        self.center_selected = false;
     }
 }
 
@@ -499,7 +512,14 @@ fn image_list(ctx: &Context, list: &mut ImageList, v: &mut Viewer) -> Outcome {
             };
             let date_header = "날짜";
             let size_header = "크기";
+            if list.settle_frames > 0 {
+                list.settle_frames -= 1;
+                list.scroll_to_selected = true;
+                list.center_selected = true;
+                ui.ctx().request_repaint();
+            }
             let scroll_row = list.scroll_to_selected.then(|| list.position());
+            let scroll_align = list.center_selected.then_some(Align::Center);
             list.scroll_to_selected = false;
 
             let mut table = egui_extras::TableBuilder::new(ui)
@@ -510,9 +530,12 @@ fn image_list(ctx: &Context, list: &mut ImageList, v: &mut Viewer) -> Outcome {
                 .column(egui_extras::Column::exact(150.0))
                 .column(egui_extras::Column::exact(90.0))
                 .min_scrolled_height(height)
-                .max_scroll_height(height);
+                .max_scroll_height(height)
+                // 스크롤 애니메이션을 쓰면 목록을 열 때 처음부터 현재 항목까지 굴러가는 모습이 보인다.
+                // 처음 보이는 프레임부터 현재 항목에 맞춰 둔다.
+                .animate_scrolling(false);
             if let Some(row) = scroll_row {
-                table = table.scroll_to_row(row, Some(Align::Center));
+                table = table.scroll_to_row(row, scroll_align);
             }
             table
                 .header(HEADER_HEIGHT, |mut header| {
@@ -801,6 +824,7 @@ fn thumbnail_strip(ui: &mut Ui, list: &mut ImageList, v: &mut Viewer, width: f32
                 list.selected = index;
                 // 목록도 그 항목으로 옮긴다. 썸네일 줄은 누른 자리를 그대로 둔다.
                 list.scroll_to_selected = true;
+                list.center_selected = true;
                 list.strip_centered = Some(index);
             }
         });
