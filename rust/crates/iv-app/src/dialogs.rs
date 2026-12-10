@@ -210,7 +210,7 @@ pub fn show(
     match dialog {
         Dialog::Settings(dialog) => settings(ctx, dialog, v),
         Dialog::ImageList(list) => image_list(ctx, list, v),
-        Dialog::Shortcuts => shortcuts(ctx),
+        Dialog::Shortcuts => shortcuts(ctx, is_mac),
         Dialog::About => about(ctx, v, updater),
     }
 }
@@ -608,6 +608,8 @@ fn image_list(ctx: &Context, list: &mut ImageList, v: &mut Viewer) -> Outcome {
 }
 
 const HEADER_HEIGHT: f32 = 26.0;
+/// 단축키 안내의 묶음 제목 색 (메뉴 아이콘과 같은 파랑).
+const ACCENT_TEXT: Color32 = Color32::from_rgb(0x7D, 0xB4, 0xFF);
 
 /// 대화 상자 아래쪽 버튼 (Windows 기본처럼 최소 너비 80).
 fn dialog_button(ui: &mut Ui, text: &str) -> egui::Response {
@@ -830,23 +832,46 @@ fn thumbnail_strip(ui: &mut Ui, list: &mut ImageList, v: &mut Viewer, width: f32
         });
 }
 
-fn shortcuts(ctx: &Context) -> Outcome {
+fn shortcuts(ctx: &Context, is_mac: bool) -> Outcome {
     let mut outcome = Outcome::Open;
+    let groups = keyboard::shortcut_groups(is_mac);
+    let max_height = (ctx.content_rect().height() - 200.0).max(240.0);
     let response = Modal::new(Id::unique("shortcuts_dialog"))
         .frame(modal_frame(ctx))
         .show(ctx, |ui| {
-            ui.set_width(520.0);
-            ui.heading("단축키 안내");
+            ui.set_width(600.0);
+            ui.horizontal(|ui| {
+                ui.heading("단축키 안내");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new(keyboard::shortcut_platform_notice(is_mac)).weak());
+                });
+            });
             ui.add_space(8.0);
-            egui::Grid::new("shortcut_grid")
-                .num_columns(2)
-                .striped(true)
-                .spacing(vec2(16.0, 4.0))
+            egui::ScrollArea::vertical()
+                .max_height(max_height)
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    for (keys, action) in keyboard::SHORTCUT_GUIDE {
-                        ui.label(RichText::new(*keys).strong());
-                        ui.label(*action);
-                        ui.end_row();
+                    // 모든 묶음이 같은 칸 위치 · 같은 줄무늬 너비를 쓰도록, 키 칸은 가장 긴 키에 맞추고
+                    // 설명 칸은 나머지 너비를 모두 쓴다.
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    let key_width = groups
+                        .iter()
+                        .flat_map(|g| g.items.iter())
+                        .map(|(keys, _)| {
+                            ui.painter()
+                                .layout_no_wrap((*keys).to_owned(), font.clone(), Color32::WHITE)
+                                .size()
+                                .x
+                        })
+                        .fold(0.0_f32, f32::max)
+                        .ceil();
+                    for (i, group) in groups.iter().enumerate() {
+                        if i > 0 {
+                            ui.add_space(10.0);
+                        }
+                        ui.label(RichText::new(group.title).strong().color(ACCENT_TEXT));
+                        ui.add_space(2.0);
+                        shortcut_rows(ui, &group.items, key_width);
                     }
                 });
             ui.add_space(10.0);
@@ -860,6 +885,40 @@ fn shortcuts(ctx: &Context) -> Outcome {
         outcome = Outcome::Close;
     }
     outcome
+}
+
+/// 단축키 표 (키 | 설명). 줄무늬는 표 너비 전체를 채우고, 글자는 줄 높이 가운데에 둔다.
+/// 설명이 길면 설명 칸 안에서 줄을 바꾸고 그 줄의 높이를 늘린다.
+fn shortcut_rows(ui: &mut Ui, items: &[(&str, &str)], key_width: f32) {
+    const PAD_X: f32 = 8.0;
+    const PAD_Y: f32 = 6.0;
+    const GAP: f32 = 16.0;
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let width = ui.available_width();
+    let text_width = (width - PAD_X * 2.0 - key_width - GAP).max(80.0);
+    let key_color = ui.visuals().strong_text_color();
+    let text_color = ui.visuals().text_color();
+    let stripe = ui.visuals().faint_bg_color;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    for (i, (keys, action)) in items.iter().enumerate() {
+        let painter = ui.painter();
+        let key = painter.layout_no_wrap((*keys).to_owned(), font.clone(), key_color);
+        let text = painter.layout((*action).to_owned(), font.clone(), text_color, text_width);
+        let height = key.size().y.max(text.size().y) + PAD_Y * 2.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        let painter = ui.painter();
+        if i % 2 == 1 {
+            painter.rect_filled(rect, 2.0, stripe);
+        }
+        let center = rect.center().y;
+        let key_pos = pos2(rect.left() + PAD_X, center - key.size().y / 2.0);
+        let text_pos = pos2(
+            rect.left() + PAD_X + key_width + GAP,
+            center - text.size().y / 2.0,
+        );
+        painter.galley(key_pos, key, key_color);
+        painter.galley(text_pos, text, text_color);
+    }
 }
 
 fn about(ctx: &Context, v: &Viewer, updater: &Updater) -> Outcome {

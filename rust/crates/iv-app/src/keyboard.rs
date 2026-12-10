@@ -267,47 +267,172 @@ impl<T: Copy> KeyUpActionGate<T> {
     }
 }
 
-/// 단축키 안내 (도움말 창).
-pub const SHORTCUT_GUIDE: &[(&str, &str)] = &[
-    ("← ↑ Backspace / → ↓", "이전 / 다음 이미지"),
-    (
-        "PageUp / PageDown",
-        "이전 / 다음 페이지 (다중 페이지 이미지)",
-    ),
-    ("Home / End", "처음 / 마지막 이미지"),
-    ("[ / ]", "이전 / 다음 폴더 · 압축 파일"),
-    (
-        "마우스 휠",
-        "이전 / 다음 이미지 (설정에서 확대 · 축소로 변경)",
-    ),
-    ("Ctrl + 휠", "확대 · 축소 (휠 설정과 반대 동작)"),
-    ("Shift + 휠", "위아래 이동"),
-    ("+ / -", "확대 / 축소"),
-    (
-        "0 / 7 / 8 / 9",
-        "원본 크기 / 너비 맞춤 / 높이 맞춤 / 화면 맞춤",
-    ),
-    ("R / L", "오른쪽 / 왼쪽으로 회전"),
-    ("H / V", "좌우 / 상하 반전"),
-    ("U / I / S", "필터: 없음 / 부드럽게 / 부드럽게+선명하게"),
-    ("C / D / B", "코믹 뷰어 / 페이지 방향 / 빈 페이지 넣기"),
-    ("Space", "슬라이드쇼 시작 · 정지"),
-    ("Enter", "이미지 목록"),
-    ("Tab", "정보 패널"),
-    ("`", "메뉴 · 하단 바 고정 전환"),
-    ("Delete", "휴지통으로 이동"),
-    ("Ctrl + O / Ctrl + Shift + O", "파일 열기 / 폴더 열기"),
-    ("Alt + Enter", "전체 화면"),
-    (
-        "Alt + F/V/T/S/O",
-        "파일 / 보기 / 필터 / 슬라이드쇼 / 설정 메뉴",
-    ),
-    ("Esc", "대화 상자 닫기 · 프로그램 종료"),
-];
+/// 단축키 안내 창의 한 묶음 (C# `ShortcutsWindow.BuildGroups` 대응). README 의 단축키 표도 이 내용과 같게 둔다.
+pub struct ShortcutGroup {
+    pub title: &'static str,
+    pub items: Vec<(&'static str, &'static str)>,
+}
+
+/// 단축키 안내 창 위에 적는 기준 플랫폼.
+pub fn shortcut_platform_notice(is_mac: bool) -> &'static str {
+    if is_mac {
+        "macOS 단축키 기준"
+    } else if cfg!(target_os = "linux") {
+        "Linux 단축키 기준"
+    } else {
+        "Windows 단축키 기준"
+    }
+}
+
+/// 단축키 안내 (도움말 창). 실제로 동작하는 키만 적는다 (`get_action` · `get_deferred_action` · `get_top_menu`).
+pub fn shortcut_groups(is_mac: bool) -> Vec<ShortcutGroup> {
+    let window = if is_mac {
+        vec![
+            ("⌃ + ⌘ + F / ⌥ + Enter", "전체 화면 전환"),
+            (
+                "⌘ + W / ⌘ + Q / Esc",
+                "프로그램 종료 (대화 상자에서는 닫기)",
+            ),
+            ("⌘ + M", "창 최소화"),
+            ("⌘ + ,", "설정 열기"),
+            ("백틱 (Esc 아래 키)", "상단 · 하단 바 고정(Pin) 일괄 전환"),
+            (
+                "⌥ + F / V / T / S / O",
+                "상단 메뉴 열기 (파일 · 보기 · 필터 · 슬라이드쇼 · 설정)",
+            ),
+            ("⌘ + O", "파일 / 압축 파일 열기"),
+            ("⌘ + ⇧ + O", "폴더 열기"),
+            ("Tab", "이미지 정보(EXIF) 패널"),
+            ("Return", "이미지 목록"),
+            (
+                "⌘ + ⌫ / Delete",
+                "현재 이미지 파일 삭제 (확인 후 휴지통으로, 압축 파일 안의 이미지 제외)",
+            ),
+        ]
+    } else {
+        vec![
+            ("Alt + Enter", "전체 화면 전환"),
+            ("Esc", "프로그램 종료 (대화 상자에서는 닫기)"),
+            ("백틱 (Esc 아래 키)", "상단 · 하단 바 고정(Pin) 일괄 전환"),
+            (
+                "Alt + F / V / T / S / O",
+                "상단 메뉴 열기 (파일 · 보기 · 필터 · 슬라이드쇼 · 설정)",
+            ),
+            (
+                "메뉴에서 괄호 안 글자",
+                "그 메뉴 항목 실행 (예: 파일 메뉴의 \"종료(X)\" 는 X)",
+            ),
+            ("Ctrl + O", "파일 / 압축 파일 열기"),
+            ("Ctrl + Shift + O", "폴더 열기"),
+            ("Tab", "이미지 정보(EXIF) 패널"),
+            ("Enter", "이미지 목록"),
+            (
+                "Del",
+                "현재 이미지 파일 삭제 (확인 후 휴지통으로, 압축 파일 안의 이미지 제외)",
+            ),
+        ]
+    };
+    vec![
+        ShortcutGroup {
+            title: "창 · 일반",
+            items: window,
+        },
+        ShortcutGroup {
+            title: "탐색 · 슬라이드쇼",
+            items: vec![
+                (
+                    if is_mac {
+                        "← / ↑ / ⌫"
+                    } else {
+                        "← / ↑ / Backspace"
+                    },
+                    "이전 이미지",
+                ),
+                ("→ / ↓", "다음 이미지"),
+                ("Home / End", "처음 / 마지막 이미지"),
+                ("[ / ]", "이전 / 다음 폴더 또는 압축 파일"),
+                (
+                    "PgUp / PgDn",
+                    "이전 / 다음 페이지 (다중 페이지 TIFF, 그 밖에는 이미지)",
+                ),
+                ("Space", "슬라이드쇼 재생 / 일시정지"),
+            ],
+        },
+        ShortcutGroup {
+            title: "보기 · 배율 · 필터",
+            items: vec![
+                ("0", "원본 크기"),
+                ("7", "너비 맞춤"),
+                ("8", "높이 맞춤"),
+                ("9", "화면 맞춤"),
+                (if is_mac { "⌘ + + / + / =" } else { "+ / =" }, "확대"),
+                (if is_mac { "⌘ + - / -" } else { "-" }, "축소"),
+                (if is_mac { "⌘ + 0" } else { "Ctrl + 0" }, "배율 초기화"),
+                ("R / L", "시계 / 반시계 방향 90° 회전"),
+                ("H / V", "좌우 / 상하 반전"),
+                ("U", "필터 없음"),
+                ("I", "부드럽게"),
+                ("S", "부드럽게 + 선명하게"),
+            ],
+        },
+        ShortcutGroup {
+            title: "코믹 뷰어 (2페이지 보기)",
+            items: vec![
+                ("C", "코믹 뷰어 (2페이지 보기) 전환"),
+                ("D", "페이지 방향 전환 (좌→우 [1p,2p] / 우→좌 [2p,1p])"),
+                ("B", "현재 2페이지 사이에 빈 페이지 삽입 / 제거"),
+            ],
+        },
+        ShortcutGroup {
+            title: "마우스",
+            items: vec![
+                ("휠 위 / 아래", "이전 / 다음 이미지 (설정 변경 가능)"),
+                (
+                    if is_mac { "⌘ + 휠" } else { "Ctrl + 휠" },
+                    "확대 / 축소 (휠 설정과 반대 동작)",
+                ),
+                (
+                    if is_mac { "⇧ + 휠" } else { "Shift + 휠" },
+                    "이미지 상하 이동",
+                ),
+                ("드래그", "창 이동 (전체 화면에서는 이미지 이동)"),
+                ("가운데 버튼 드래그", "이미지 이동"),
+                ("더블클릭", "최대화 / 복원"),
+                ("뒤로 / 앞으로 버튼", "이전 / 다음 이미지"),
+            ],
+        },
+    ]
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ctrl_zero_resets_zoom() {
+        assert_eq!(get_action(Key::Num0, CTRL), Some(ShortcutAction::ResetZoom));
+        assert_eq!(get_action(Key::Num0, META), Some(ShortcutAction::ResetZoom));
+        assert_eq!(
+            get_action(Key::Num0, Mods::NONE),
+            Some(ShortcutAction::ModeOriginal)
+        );
+    }
+
+    #[test]
+    fn shortcut_guide_has_the_same_groups_on_every_platform() {
+        let titles = |mac| {
+            shortcut_groups(mac)
+                .iter()
+                .map(|g| g.title)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles(true), titles(false));
+        for mac in [true, false] {
+            for group in shortcut_groups(mac) {
+                assert!(!group.items.is_empty(), "{}", group.title);
+            }
+        }
+    }
 
     const CTRL: Mods = Mods {
         ctrl: true,

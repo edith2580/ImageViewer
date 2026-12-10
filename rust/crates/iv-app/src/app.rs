@@ -922,7 +922,7 @@ impl App {
             self.v.settings_mut().display.info_panel_visible = info_visible;
         }
         let mut both = d.top_bar_pinned && d.bottom_bar_pinned;
-        if k.check(ui, &mut both, "상단 · 하단 바 고정", 'M', "`") {
+        if k.check(ui, &mut both, "상단 · 하단 바 고정", 'M', "백틱") {
             self.v.settings_mut().display.top_bar_pinned = both;
             self.v.settings_mut().display.bottom_bar_pinned = both;
         }
