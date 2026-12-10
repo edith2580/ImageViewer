@@ -19,7 +19,7 @@ iv-sources = { path = "../iv-sources" }
 iv-shell = { path = "../iv-shell" }
 iv-update = { path = "../iv-update" }
 log = "0.4"
-notify = { version = "8", default-features = false }
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "wgpu", "wayland", "x11", "accesskit", "clipboard"] }
 egui = { version = "0.38", default-features = false }
 egui_extras = { version = "0.38", default-features = false }
