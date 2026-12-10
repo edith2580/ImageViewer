@@ -9,7 +9,7 @@
 //! 서명 형식 · 공개키 · 파일 이름이 C# 판과 같으므로, 같은 릴리스 워크플로(`openssl dgst -sha256 -sign`)로 서명한
 //! 릴리스를 C# 판과 Rust 판이 모두 받아들인다.
 //!
-//! 다운로드(HTTP)와 설치는 5단계에서 이 모듈 위에 얹는다.
+//! 다운로드(HTTP)는 [`net`], 받은 업데이트 적용(설치 프로그램 실행 · 포터블 교체)은 [`install`] 에 있다.
 
 use std::fmt;
 
@@ -75,8 +75,15 @@ impl Version {
     }
 
     /// 이 빌드의 버전 (워크스페이스 `version`).
+    /// 사전 릴리스 빌드(`1.2.0-beta.1`)는 꼬리표를 뗀 `1.2.0` 으로 본다 (같은 번호의 정식 판으로 되돌아가지 않게).
     pub fn current() -> Self {
-        parse_version(env!("CARGO_PKG_VERSION")).unwrap_or(Self::new(0, 0, 0))
+        Self::from_package_version(env!("CARGO_PKG_VERSION"))
+    }
+
+    /// Cargo 버전 문자열 → 세 자리 버전 (`-` · `+` 꼬리표는 무시).
+    pub fn from_package_version(text: &str) -> Self {
+        let core = text.split(['-', '+']).next().unwrap_or(text);
+        parse_version(core).unwrap_or(Self::new(0, 0, 0))
     }
 }
 
@@ -395,6 +402,9 @@ pub fn is_allowed_download_url(url: &str) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
         || cfg!(debug_assertions)
 }
+
+pub mod install;
+pub mod net;
 
 #[cfg(test)]
 mod tests;

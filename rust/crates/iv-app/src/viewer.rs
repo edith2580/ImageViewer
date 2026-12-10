@@ -329,6 +329,17 @@ impl Viewer {
         self.current_index().and_then(|i| self.images.get(i))
     }
 
+    /// 업데이트 뒤 다시 열 경로: 보고 있던 이미지 파일, 아니면 폴더 · 압축 파일 (C# `RelaunchPath`).
+    pub fn relaunch_path(&self) -> Option<PathBuf> {
+        if let Some(info) = self.current_info()
+            && info.source_type == ImageSourceType::File
+            && info.full_path.is_file()
+        {
+            return Some(info.full_path.clone());
+        }
+        self.source.as_ref().map(|s| s.info().path.clone())
+    }
+
     fn send(&self) -> (Sender<Msg>, Context) {
         (self.tx.clone(), self.ctx.clone())
     }

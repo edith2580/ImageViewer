@@ -24,6 +24,7 @@ use crate::keyboard::{self, DeferredDialogAction, KeyUpActionGate, Mods, Shortcu
 use crate::message_box::{MessageAction, MessageBox};
 use crate::platform;
 use crate::titlebar;
+use crate::update::{UpdateCommand, Updater};
 use crate::viewer::{PendingConfirm, Thumb, Viewer};
 use crate::wheel::{self, WheelStepFilter};
 
@@ -65,6 +66,8 @@ pub struct App {
     shell_action: Option<dialogs::ShellAction>,
     /// 알림 · 확인 상자 (앞의 것부터 하나씩 보여 준다).
     messages: VecDeque<MessageBox>,
+    /// 업데이트 확인 · 알림 · 설치.
+    updater: Updater,
     started: bool,
     checker: Option<TextureHandle>,
     window: Option<isize>,
@@ -92,6 +95,7 @@ impl App {
         start_error: Option<String>,
     ) -> Self {
         let ctx = cc.egui_ctx.clone();
+        let store_update = store.current().update.clone();
         platform::install_fonts(&ctx);
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         ctx.set_theme(egui::Theme::Dark);
@@ -116,6 +120,7 @@ impl App {
             shell: ShellIntegration::new(platform::ICON_PNG),
             shell_action: None,
             messages: start_error.map(MessageBox::info).into_iter().collect(),
+            updater: Updater::new(&cc.egui_ctx, &store_update),
             started: false,
             checker: None,
             window,
@@ -404,6 +409,12 @@ impl App {
                 ));
             }
         }
+    }
+
+    fn update_command(&mut self, command: UpdateCommand) {
+        let relaunch = self.v.relaunch_path();
+        self.updater
+            .command(command, &mut self.v.settings_mut().update, relaunch);
     }
 
     /// 설정이 바뀌면 1초 뒤에 저장한다.
@@ -1329,6 +1340,11 @@ impl App {
     // 겹쳐 그리는 요소
 
     fn overlays(&mut self, ctx: &egui::Context, viewport: Rect) {
+        // 업데이트 알림 (오른쪽 위)
+        if let Some(command) = self.updater.notice(ctx, viewport) {
+            self.update_command(command);
+        }
+
         // 정보 패널 (왼쪽 위)
         if self.v.settings().display.info_panel_visible && !self.v.info_items.is_empty() {
             self.info_panel(ctx, viewport);
@@ -1718,7 +1734,7 @@ impl eframe::App for App {
         // 확인 상자가 위에 떠 있는 동안은 아래 대화 상자의 결과(Esc 로 닫기 등)를 쓰지 않는다.
         let message_open = !self.messages.is_empty();
         if let Some(dialog) = &mut self.dialog {
-            match dialogs::show(&ctx, dialog, &mut self.v, self.is_mac) {
+            match dialogs::show(&ctx, dialog, &mut self.v, &self.updater, self.is_mac) {
                 _ if message_open => {}
                 dialogs::Outcome::Open => {}
                 dialogs::Outcome::Close => self.dialog = None,
@@ -1731,6 +1747,7 @@ impl eframe::App for App {
                     self.v.go_to(index, true);
                 }
                 dialogs::Outcome::Shell(action) => self.shell_action = Some(action),
+                dialogs::Outcome::Update(command) => self.update_command(command),
             }
         }
 
@@ -1747,6 +1764,7 @@ impl eframe::App for App {
         self.run_deferred();
         self.run_confirm();
         self.show_messages(&ctx);
+        self.updater.tick(&mut self.v.settings_mut().update);
         self.v.hold_refresh = self.dialog.is_some() || !self.messages.is_empty();
         if self.dialog.is_some() != had_dialog {
             // 창 안 대화 상자는 다음 프레임에 그려진다. 입력을 기다리지 않고 바로 다시 그린다.

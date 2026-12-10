@@ -393,3 +393,361 @@ fn download_urls_must_be_https_in_release_builds() {
         "https://api.github.com/repos/edith2580/ImageViewer/releases/latest"
     );
 }
+
+// ---------------------------------------------------------------------------
+// 네트워크 (로컬 HTTP 시험 서버)
+
+mod network {
+    use std::collections::HashMap;
+    use std::net::TcpListener;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    use super::{key, public_key_b64, sign_der};
+    use crate::net::{DownloadError, UpdateClient};
+    use crate::{InstallKind, Version, sha256_hex};
+
+    #[derive(Clone)]
+    struct Route {
+        status: u16,
+        body: Vec<u8>,
+        /// 본문 일부를 보낸 뒤 이만큼 멈춘다 (멈춤 시험).
+        stall: Option<Duration>,
+    }
+
+    fn ok(body: impl Into<Vec<u8>>) -> Route {
+        Route {
+            status: 200,
+            body: body.into(),
+            stall: None,
+        }
+    }
+
+    const SETUP: &str = "ImageViewer-1.2.0-setup.exe";
+
+    /// 서명된 SHA256SUMS 를 가진 릴리스. `payload` 가 설치 파일 내용.
+    fn release_routes(payload: &[u8], signed_by: u8, base_holder: &str) -> HashMap<String, Route> {
+        let signer = key(signed_by);
+        let sums = format!("{}  {SETUP}\n", sha256_hex(payload));
+        let sig = sign_der(sums.as_bytes(), &signer);
+        let asset = |name: &str, size: usize| {
+            format!(
+                r#"{{ "name": "{name}", "size": {size}, "browser_download_url": "{base_holder}dl/{name}" }}"#
+            )
+        };
+        let json = format!(
+            r#"{{ "tag_name": "v1.2.0", "html_url": "https://github.com/o/r/releases/tag/v1.2.0", "body": "",
+                 "draft": false, "prerelease": false, "assets": [{}, {}, {}] }}"#,
+            asset(SETUP, payload.len()),
+            asset("SHA256SUMS.txt", sums.len()),
+            asset("SHA256SUMS.txt.sig", sig.len()),
+        );
+        HashMap::from([
+            ("releases/latest".to_string(), ok(json)),
+            (format!("dl/{SETUP}"), ok(payload.to_vec())),
+            ("dl/SHA256SUMS.txt".to_string(), ok(sums)),
+            ("dl/SHA256SUMS.txt.sig".to_string(), ok(sig)),
+        ])
+    }
+
+    fn client(base: &str, trusted: u8) -> UpdateClient {
+        UpdateClient::new(
+            base,
+            Some(public_key_b64(&key(trusted))),
+            Version::new(1, 1, 10),
+        )
+    }
+
+    /// 경로 · 응답을 정해 둔 서버를 띄우고 주소를 돌려준다 (자산 주소는 그 주소를 쓴다).
+    fn server_with(
+        payload: &[u8],
+        signed_by: u8,
+        tweak: impl FnOnce(&mut HashMap<String, Route>),
+    ) -> String {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", server.server_addr().to_ip().unwrap());
+        let mut routes = release_routes(payload, signed_by, &base);
+        tweak(&mut routes);
+        std::thread::spawn(move || {
+            for request in server.incoming_requests() {
+                let path = request.url().trim_start_matches('/').to_string();
+                let route = routes.get(&path).cloned().unwrap_or(Route {
+                    status: 404,
+                    body: b"not found".to_vec(),
+                    stall: None,
+                });
+                std::thread::spawn(move || {
+                    let len = route.body.len();
+                    let reader = StallingReader {
+                        data: route.body,
+                        pos: 0,
+                        stall: route.stall,
+                    };
+                    let response = tiny_http::Response::new(
+                        tiny_http::StatusCode(route.status),
+                        Vec::new(),
+                        reader,
+                        Some(len),
+                        None,
+                    );
+                    let _ = request.respond(response);
+                });
+            }
+        });
+        base
+    }
+
+    /// 절반을 보낸 뒤 `stall` 만큼 멈추는 본문.
+    struct StallingReader {
+        data: Vec<u8>,
+        pos: usize,
+        stall: Option<Duration>,
+    }
+
+    impl std::io::Read for StallingReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let half = self.data.len() / 2;
+            if self.pos == half
+                && let Some(stall) = self.stall.take()
+            {
+                std::thread::sleep(stall);
+            }
+            let end = if self.stall.is_some() {
+                half
+            } else {
+                self.data.len()
+            };
+            let n = buf.len().min(end - self.pos);
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    fn payload() -> Vec<u8> {
+        (0..200_000u32).map(|i| (i % 251) as u8).collect()
+    }
+
+    #[test]
+    fn signed_release_is_downloaded_and_verified() {
+        let data = payload();
+        let base = server_with(&data, 7, |_| {});
+        let c = client(&base, 7);
+        let release = c.latest_release().unwrap().unwrap();
+        assert_eq!(release.version, Version::new(1, 2, 0));
+        let package = c.resolve_package(&release, InstallKind::Installed).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(SETUP);
+        let mut last = 0.0;
+        c.download(
+            &package,
+            &target,
+            &mut |p| last = p,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), data);
+        assert!((last - 1.0).abs() < f64::EPSILON);
+        assert!(!crate::net::part_path(&target).exists());
+    }
+
+    #[test]
+    fn missing_release_is_none() {
+        let base = server_with(&payload(), 7, |r| {
+            r.remove("releases/latest");
+        });
+        assert!(client(&base, 7).latest_release().unwrap().is_none());
+    }
+
+    #[test]
+    fn server_error_is_reported() {
+        let base = server_with(&payload(), 7, |r| {
+            r.get_mut("releases/latest").unwrap().status = 500;
+        });
+        let e = client(&base, 7).latest_release().unwrap_err();
+        assert!(e.0.contains("HTTP 500"), "{e}");
+    }
+
+    #[test]
+    fn signature_from_another_key_is_rejected() {
+        let base = server_with(&payload(), 9, |_| {});
+        let c = client(&base, 7);
+        let release = c.latest_release().unwrap().unwrap();
+        let e = c
+            .resolve_package(&release, InstallKind::Installed)
+            .unwrap_err();
+        assert!(e.0.contains("서명"), "{e}");
+    }
+
+    #[test]
+    fn tampered_file_is_deleted() {
+        let data = payload();
+        let base = server_with(&data, 7, |r| {
+            let mut bad = payload();
+            bad[10] ^= 1;
+            r.insert(format!("dl/{SETUP}"), ok(bad));
+        });
+        let c = client(&base, 7);
+        let release = c.latest_release().unwrap().unwrap();
+        let package = c.resolve_package(&release, InstallKind::Installed).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(SETUP);
+        let e = c
+            .download(&package, &target, &mut |_| {}, &AtomicBool::new(false))
+            .unwrap_err();
+        assert!(
+            matches!(e, DownloadError::Failed(ref m) if m.0.contains("SHA-256")),
+            "{e}"
+        );
+        assert!(!target.exists());
+        assert!(!crate::net::part_path(&target).exists());
+    }
+
+    #[test]
+    fn cancelled_download_leaves_nothing() {
+        let data = payload();
+        let base = server_with(&data, 7, |_| {});
+        let c = client(&base, 7);
+        let release = c.latest_release().unwrap().unwrap();
+        let package = c.resolve_package(&release, InstallKind::Installed).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(SETUP);
+        let e = c
+            .download(&package, &target, &mut |_| {}, &AtomicBool::new(true))
+            .unwrap_err();
+        assert!(matches!(e, DownloadError::Cancelled));
+        assert!(!target.exists());
+        assert!(!crate::net::part_path(&target).exists());
+    }
+
+    #[test]
+    fn stalled_download_is_aborted() {
+        let data = payload();
+        let base = server_with(&data, 7, |r| {
+            r.get_mut(&format!("dl/{SETUP}")).unwrap().stall = Some(Duration::from_secs(3));
+        });
+        let mut c = client(&base, 7);
+        c.stall_timeout = Duration::from_millis(500);
+        let release = c.latest_release().unwrap().unwrap();
+        let package = c.resolve_package(&release, InstallKind::Installed).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(SETUP);
+        let e = c
+            .download(&package, &target, &mut |_| {}, &AtomicBool::new(false))
+            .unwrap_err();
+        assert!(
+            matches!(e, DownloadError::Failed(ref m) if m.0.contains("응답하지 않아")),
+            "{e}"
+        );
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn unreachable_server_is_reported() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        drop(listener);
+        let e = client(&base, 7).latest_release().unwrap_err();
+        assert!(e.0.contains("연결하지 못했습니다"), "{e}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 설치 적용
+
+mod installing {
+    use std::path::Path;
+
+    use crate::InstallKind;
+    use crate::install::*;
+
+    #[test]
+    fn install_kind_follows_the_installer_location() {
+        let exe = Path::new(r"C:\Users\a\AppData\Local\Programs\ImageViewer\ImageViewer.exe");
+        let loc = r"C:\Users\a\AppData\Local\Programs\ImageViewer";
+        if cfg!(windows) {
+            assert_eq!(detect(exe, Some(loc)), InstallKind::Installed);
+            assert_eq!(
+                detect(exe, Some(&format!("\"{loc}\\\""))),
+                InstallKind::Installed
+            );
+            assert_eq!(
+                detect(exe, Some(&loc.to_uppercase())),
+                InstallKind::Installed
+            );
+        }
+        assert_eq!(detect(exe, Some(r"D:\Other")), InstallKind::Portable);
+        assert_eq!(detect(exe, None), InstallKind::Portable);
+        assert_eq!(detect(exe, Some("")), InstallKind::Portable);
+    }
+
+    #[test]
+    fn installer_arguments_match_the_nsis_script() {
+        assert_eq!(installer_arguments(None), "/S /RELAUNCH");
+        assert_eq!(
+            installer_arguments(Some(Path::new(r"D:\사진 모음\a.jpg"))),
+            r"/S /RELAUNCH=D:\사진 모음\a.jpg"
+        );
+        // NSIS 가 다음 옵션으로 읽을 수 있는 경로는 넘기지 않는다.
+        assert_eq!(
+            installer_arguments(Some(Path::new(r"D:\a /S\b.jpg"))),
+            "/S /RELAUNCH"
+        );
+        assert_eq!(
+            installer_arguments(Some(Path::new("D:\\a\"b.jpg"))),
+            "/S /RELAUNCH"
+        );
+    }
+
+    #[test]
+    fn portable_swap_replaces_the_exe_and_cleanup_removes_leftovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("ImageViewer.exe");
+        std::fs::write(&exe, b"old").unwrap();
+        let new = portable_download_path(&exe).unwrap();
+        assert_eq!(new, dir.path().join("ImageViewer.exe.new"));
+        std::fs::write(&new, b"new").unwrap();
+
+        swap_portable(&exe, &new).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert_eq!(
+            std::fs::read(dir.path().join("ImageViewer.exe.old")).unwrap(),
+            b"old"
+        );
+        assert!(!new.exists());
+
+        std::fs::write(dir.path().join("ImageViewer.exe.new.part"), b"x").unwrap();
+        cleanup_leftovers(&exe, 3);
+        let mut names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["ImageViewer.exe"]);
+    }
+
+    #[test]
+    fn failed_swap_restores_the_original_exe() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("ImageViewer.exe");
+        std::fs::write(&exe, b"old").unwrap();
+        let missing = dir.path().join("없는.new");
+        assert!(swap_portable(&exe, &missing).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+    }
+
+    #[test]
+    fn prerelease_package_versions_use_their_number() {
+        use crate::Version;
+        assert_eq!(
+            Version::from_package_version("1.2.0-beta.1"),
+            Version::new(1, 2, 0)
+        );
+        assert_eq!(
+            Version::from_package_version("1.1.10"),
+            Version::new(1, 1, 10)
+        );
+        assert_eq!(Version::from_package_version("x"), Version::new(0, 0, 0));
+    }
+}

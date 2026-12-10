@@ -15,6 +15,7 @@ mod platform;
 mod playback;
 mod texture;
 mod titlebar;
+mod update;
 mod viewer;
 mod watch;
 mod wheel;
@@ -88,6 +89,8 @@ fn main() -> eframe::Result {
         .spawn(|| {
             ShellIntegration::new(platform::ICON_PNG).refresh_outdated_registrations();
         });
+    // 포터블 업데이트로 남은 이전 실행 파일(.old) 정리
+    update::cleanup_leftovers_in_background();
 
     let CommandLineOptions {
         path: start_path,
@@ -123,9 +126,12 @@ fn main() -> eframe::Result {
         centered: window.left.is_none(),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "ImageViewer",
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, store, start_path, start_error)))),
-    )
+    );
+    // 업데이트를 적용하려고 창을 닫았으면 (설정 저장 뒤) 설치 프로그램 또는 새 실행 파일을 실행한다.
+    update::run_pending();
+    result
 }

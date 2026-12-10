@@ -11,7 +11,8 @@ C# (.NET 10 · Avalonia) ImageViewer 를 Rust 로 옮기는 작업 공간이다.
 | `iv-color` | lcms2 색 변환(RGB · CMYK, 프로필 캐시 · 병렬), 출력 프로필(sRGB · Display P3 · Adobe RGB · 모니터 ICC), 색 관리 상태 문구, Windows 모니터 프로필 · HDR/고급 색 감지 | `Services/Color/*` |
 | `iv-decode` | 형식 판별 · 디코딩(픽셀 한도, JPEG 축소 디코딩, EXIF 방향, CMYK, 다중 페이지 TIFF) · GIF/WebP 애니메이션 · EXIF/메타 정보(텍스트 · IPTC · XMP) · 필터 · 화면용 렌더링 · 디코딩/렌더 캐시와 대기열 · 썸네일 | `ImageLoaderService`, `ImageRenderService`, `ImageFilterService`, `ThumbnailService`, `AnimationSource`, `ExifReader`, `MetadataReader`, `PriorityGate`, `SharedWork` |
 | `iv-app` | 실행 파일 `imageviewer` — egui/eframe(wgpu) UI: 뷰포트 · 타일 텍스처 · 상단 메뉴 · 하단 바와 썸네일 줄 · 정보 패널 · OSD · 애니메이션 재생 · 코믹 뷰어 · 슬라이드쇼 · 단축키 · 설정/이미지 목록/단축키/정보 창 · 휴지통 삭제 | `MainWindow`, `MainViewModel`, `KeyboardShortcuts`, `KeyUpActionGate`, `WheelStepFilter`, `Views/*` |
-| `iv-update` | 릴리스 JSON · 버전 · `SHA256SUMS.txt` · ECDSA P-256 서명 검증 (C# 판과 같은 키 · 형식) | `Services/Updates/UpdateService` |
+| `iv-update` | 릴리스 JSON · 버전 · `SHA256SUMS.txt` · ECDSA P-256 서명 검증 (C# 판과 같은 키 · 형식), 다운로드(ureq, 멈춤 감지 · 취소), 설치 방식 판별 · 설치 프로그램 실행 · 포터블 교체 | `Services/Updates/*` |
+| `iv-shell` | 탐색기 메뉴 · Windows 기본 앱 등록(HKCU), Linux 데스크톱 엔트리 | `ShellIntegrationService` |
 
 ## 빌드 · 테스트
 
@@ -24,13 +25,31 @@ cargo run -p iv-app -- <이미지 · 폴더 · 압축 파일>
 
 환경 변수 `IMAGEVIEWER_SETTINGS` 로 설정 파일 위치를 바꿀 수 있다 (기본 위치는 C# 판과 같은 파일이므로, 시험 실행이 실제 설정을 덮어쓰지 않게 할 때 쓴다).
 
+개발(debug) 빌드에서만 업데이트 과정을 시험하는 환경 변수 (릴리스 빌드는 무시한다):
+`IMAGEVIEWER_UPDATE_FEED`(릴리스 정보 주소, 예: `http://127.0.0.1:8765/`), `IMAGEVIEWER_UPDATE_KIND`(`portable` · `installed`),
+`IMAGEVIEWER_UPDATE_PUBLIC_KEY`(시험용 서명 확인 공개키, Base64 SubjectPublicKeyInfo).
+
+## 패키징 · 릴리스
+
+| 플랫폼 | 스크립트 | 결과 (`ImageViewer-<버전>-…`, C# 판과 같은 이름) |
+|---|---|---|
+| Windows | `packaging/windows/build.ps1` (NSIS 가 있으면 설치 프로그램도) | `-portable.exe`, `-setup.exe`, `SHA256SUMS.txt` (→ `rust/artifacts/installer`) |
+| macOS | `packaging/macos/package.sh <버전> <osx-arm64\|osx-x64> <실행 파일> <출력 폴더>` | `.app` 의 `.tar.gz`, `.dmg` (비밀값이 있으면 서명 · 공증) |
+| Linux | `packaging/linux/package.sh <버전> <linux-x64\|linux-arm64> <실행 파일> <출력 폴더>` | `.tar.gz`(실행 파일 하나), `.AppImage` |
+
+- Windows 실행 파일은 C 런타임을 정적으로 넣어(`+crt-static`) VC++ 재배포 패키지 없이 실행되고, 아이콘 · 버전 정보가 들어 있다(`crates/iv-app/build.rs`).
+- NSIS 스크립트(`packaging/windows/ImageViewer.nsi`)는 C# 판과 설치 폴더 · 레지스트리 키 · `/S /RELAUNCH=` 인수가 같다.
+- GitHub Actions: `.github/workflows/rust-release.yml`. C# 판 `release.yml` 과 따로 돈다.
+  - `rust-v<버전>` 태그(예: `rust-v1.2.0-beta.1`)를 올리면 Windows · macOS(arm64 · x64) · Linux(x64 · arm64)를 빌드하고, C# 판과 같은 `release-signing` 환경의 키로 `SHA256SUMS.txt` 에 서명해 **사전 릴리스**로 올린다. 사전 릴리스는 `releases/latest` 에 잡히지 않으므로 기존 사용자에게 자동 업데이트로 가지 않는다.
+  - `rust` 브랜치에 `rust/packaging/**` 나 이 워크플로가 바뀌어 올라오면 빌드 결과만 아티팩트로 남긴다.
+
 ## 단계
 
 1. **헤드리스 기반** — 위 세 크레이트 (완료)
 2. **디코딩** — 디코딩 · 썸네일 · 애니메이션 · 메타데이터 · ICC 색 관리 · RAR (완료)
 3. **UI** — egui / eframe(wgpu) MVP. v1.1.10 의 Wayland 대화상자 단축키 처리(KeyDown 에서 예약, KeyUp 에서 실행) 포함 (완료, 아래 남은 차이 참고)
 4. **OS 연동** — 명령줄, 탐색기 메뉴 · 기본 앱(`iv-shell`), Linux .desktop, 폴더 감시, 파일 로그 (완료, 아래 남은 차이 참고)
-5. 업데이트 다운로드 · 설치, 패키징(NSIS · dmg · AppImage), release.yml
+5. **업데이트 · 패키징** — 다운로드 · 설치(설치 프로그램 / 포터블 교체), 업데이트 알림 · 정보 창, NSIS · dmg · AppImage · tar.gz, `rust-release.yml` (완료, 아래 남은 차이 참고)
 6. C# 판과 동등성 · 속도 검증, 전환
 
 ## C# 판과의 호환
@@ -79,7 +98,6 @@ C# 판의 Magick.NET 대신 순수 Rust 디코더를 쓴다 (네이티브 빌드
 - 모니터 색 프로필: Windows 는 창이 있는 모니터를 다시 읽는다. macOS · Linux 는 sRGB 로 둔다.
 - 코믹 뷰어 썸네일 줄은 쌍 묶음 없이 낱장으로 보여 주고 현재 펼침의 두 장을 강조한다.
 - 양면 판정은 디코딩한 크기로 한다 (C# 판의 헤더 크기 미리 읽기는 없다).
-- 업데이트 확인 UI 는 5단계에서 한다.
 - 창이 가려져 있어도 애니메이션 · 슬라이드쇼 타이머는 `App::logic` 에서 계속 돈다.
 
 ## 4단계(OS 연동)에서 남은 차이 · 할 일
@@ -90,3 +108,13 @@ C# 판의 Magick.NET 대신 순수 Rust 디코더를 쓴다 (네이티브 빌드
 - 폴더 감시는 `notify` 로 하고, 이벤트를 700ms 모아 반영한다. 대화 상자가 열려 있는 동안은 미룬다.
 - 알림 · 확인 상자는 네이티브 `MessageBoxW` 대신 창 안의 egui 상자로 그린다 (네이티브 상자를 그리기 도중에 부르면 보이지 않은 채 멈춘다). 상자가 떠 있는 동안 슬라이드쇼는 멈춘다.
 - macOS: Finder 의 '다음으로 열기' · 파일 끌어 놓기로 오는 open-file 이벤트를 아직 받지 않는다 (명령줄 경로만). 셸 등록 UI 는 macOS 에서 보이지 않는다.
+
+## 5단계(업데이트 · 패키징)에서 남은 차이 · 할 일
+
+- 자동 업데이트는 C# 판과 같다: 시작 5초 뒤(20시간에 한 번) 확인, 오른쪽 위 알림, 정보 창의 "업데이트" 칸, 이 버전 건너뛰기, 다운로드 취소, 멈춤(30초) 감지.
+  설치 버전은 창을 닫은 뒤 `setup.exe /S /RELAUNCH=<보던 경로>`, 포터블은 `ImageViewer.exe.new` 로 받아 바꿔 끼우고 다시 실행한다. macOS · Linux 는 다운로드 페이지를 연다.
+- 사전 릴리스 빌드(`1.2.0-beta.1`)는 `1.2.0` 으로 보고 업데이트를 비교한다.
+- MSI(WiX) 패키지는 만들지 않는다 (C# 판은 만든다).
+- Rust 판 설치 프로그램으로 C# 판 설치 폴더를 덮어 설치하면 C# 판이 남긴 DLL · 런타임 파일이 폴더에 남는다 (동작에는 지장 없음, 전환할 때 정리 여부를 정한다).
+- 로컬에서 확인한 것: 포터블 업데이트 전체 과정(서명 · 확인값 확인 → 다운로드 → 교체 → 다시 실행 → `.old` 정리)을 시험 서버로 확인. Windows `build.ps1` 실행.
+  확인하지 못한 것: NSIS 설치 프로그램 생성 · 조용한 설치(로컬에 NSIS 없음), macOS · Linux 패키지와 `rust-release.yml` (GitHub Actions 에서만 돈다), macOS · Linux 에서 `cargo test`.

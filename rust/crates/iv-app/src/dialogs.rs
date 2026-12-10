@@ -10,6 +10,7 @@ use iv_core::{MouseWheelAction, ViewerBackground, file_size, natural_sort};
 
 use crate::info;
 use crate::keyboard::{self, Mods};
+use crate::update::{UpdateCommand, Updater};
 use crate::viewer::{Thumb, Viewer};
 use crate::wheel;
 
@@ -27,6 +28,8 @@ pub enum Outcome {
     GoTo(usize),
     /// 셸 연동 버튼: 대화 상자는 열어 둔 채 UI 가 프레임 뒤에 실행한다 (확인 창을 띄우므로).
     Shell(ShellAction),
+    /// 정보 창의 업데이트 버튼 (대화 상자는 열어 둔다).
+    Update(UpdateCommand),
 }
 
 /// 설정 대화 상자: 고치는 중인 설정과 셸 연동 상태.
@@ -170,7 +173,13 @@ impl ImageList {
 }
 
 /// 열려 있는 대화 상자를 그리고 결과를 돌려준다.
-pub fn show(ctx: &Context, dialog: &mut Dialog, v: &mut Viewer, is_mac: bool) -> Outcome {
+pub fn show(
+    ctx: &Context,
+    dialog: &mut Dialog,
+    v: &mut Viewer,
+    updater: &Updater,
+    is_mac: bool,
+) -> Outcome {
     let close_key = ctx.input(|i| {
         i.events.iter().any(|e| match e {
             egui::Event::Key {
@@ -189,7 +198,7 @@ pub fn show(ctx: &Context, dialog: &mut Dialog, v: &mut Viewer, is_mac: bool) ->
         Dialog::Settings(dialog) => settings(ctx, dialog, v),
         Dialog::ImageList(list) => image_list(ctx, list, v),
         Dialog::Shortcuts => shortcuts(ctx),
-        Dialog::About => about(ctx, v),
+        Dialog::About => about(ctx, v, updater),
     }
 }
 
@@ -829,17 +838,25 @@ fn shortcuts(ctx: &Context) -> Outcome {
     outcome
 }
 
-fn about(ctx: &Context, v: &Viewer) -> Outcome {
+fn about(ctx: &Context, v: &Viewer, updater: &Updater) -> Outcome {
     let mut outcome = Outcome::Open;
     let response = Modal::new(Id::unique("about_dialog"))
         .frame(modal_frame(ctx))
         .show(ctx, |ui| {
-            ui.set_width(420.0);
+            ui.set_width(480.0);
             ui.vertical_centered(|ui| {
                 ui.heading("ImageViewer");
                 ui.label(format!("버전 {} (Rust 판)", env!("CARGO_PKG_VERSION")));
             });
             ui.add_space(10.0);
+            ui.label(RichText::new("업데이트").strong());
+            ui.add_space(2.0);
+            if let Some(command) = updater.about_section(ui) {
+                outcome = Outcome::Update(command);
+            }
+            ui.add_space(6.0);
+            ui.separator();
+            ui.add_space(4.0);
             egui::Grid::new("about_grid").num_columns(2).show(ui, |ui| {
                 ui.label("라이선스");
                 ui.label("GPL-3.0");
