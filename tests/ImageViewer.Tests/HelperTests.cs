@@ -186,6 +186,61 @@ public class KeyboardHelperTests
     public void Unmapped_meta_combinations_do_not_trigger_single_key_shortcuts(Key key) =>
         Assert.Equal(ShortcutAction.None, KeyboardHelper.GetAction(key, KeyModifiers.Meta));
 
+    [Theory]
+    [InlineData(Key.Enter, KeyModifiers.None, DeferredDialogAction.OpenImageList)]
+    [InlineData(Key.Delete, KeyModifiers.None, DeferredDialogAction.DeleteFile)]
+    [InlineData(Key.Back, KeyModifiers.Meta, DeferredDialogAction.DeleteFile)]
+    [InlineData(Key.OemComma, KeyModifiers.Meta, DeferredDialogAction.OpenSettings)]
+    [InlineData(Key.O, KeyModifiers.Control, DeferredDialogAction.OpenFile)]
+    [InlineData(Key.O, KeyModifiers.Meta, DeferredDialogAction.OpenFile)]
+    [InlineData(Key.O, KeyModifiers.Control | KeyModifiers.Shift, DeferredDialogAction.OpenFolder)]
+    [InlineData(Key.O, KeyModifiers.Meta | KeyModifiers.Shift, DeferredDialogAction.OpenFolder)]
+    [InlineData(Key.Enter, KeyModifiers.Alt, DeferredDialogAction.None)]
+    [InlineData(Key.Right, KeyModifiers.None, DeferredDialogAction.None)]
+    [InlineData(Key.Escape, KeyModifiers.None, DeferredDialogAction.None)]
+    public void Deferred_dialog_shortcuts_are_identified(Key key, KeyModifiers modifiers, DeferredDialogAction expected) =>
+        Assert.Equal(expected, KeyboardHelper.GetDeferredDialogAction(key, modifiers));
+
+    [Fact]
+    public void Key_up_action_gate_fires_once_on_matching_key_up_after_repeats()
+    {
+        var gate = new KeyUpActionGate<DeferredDialogAction>();
+
+        // KeyDown 전의 뜬금없는 KeyUp 은 무시한다
+        Assert.False(gate.TryConsume(Key.Enter, out _));
+
+        // 키를 길게 눌러 KeyDown 이 반복되어도 KeyUp 때 한 번만 실행된다
+        gate.Arm(Key.Enter, DeferredDialogAction.OpenImageList);
+        gate.Arm(Key.Enter, DeferredDialogAction.OpenImageList);
+        Assert.True(gate.HasPending);
+
+        Assert.True(gate.TryConsume(Key.Enter, out var action));
+        Assert.Equal(DeferredDialogAction.OpenImageList, action);
+        Assert.False(gate.HasPending);
+        Assert.False(gate.TryConsume(Key.Enter, out _));
+    }
+
+    [Fact]
+    public void Key_up_action_gate_cancels_on_other_non_modifier_key_or_reset()
+    {
+        var gate = new KeyUpActionGate<DeferredDialogAction>();
+
+        // 조합키(Ctrl/Shift) 자체의 KeyDown 은 예약을 취소하지 않는다
+        gate.Arm(Key.O, DeferredDialogAction.OpenFile);
+        gate.CancelIfOtherKey(Key.LeftCtrl);
+        Assert.True(gate.HasPending);
+
+        // 다른 일반 키가 눌리면 예약을 취소한다
+        gate.CancelIfOtherKey(Key.Down);
+        Assert.False(gate.HasPending);
+        Assert.False(gate.TryConsume(Key.O, out _));
+
+        // 창 비활성화(Reset) 시에도 예약을 취소한다
+        gate.Arm(Key.Enter, DeferredDialogAction.OpenImageList);
+        gate.Reset();
+        Assert.False(gate.TryConsume(Key.Enter, out _));
+    }
+
     [Fact]
     public void Close_dialog_key_supports_escape_and_macos_cmd_w()
     {

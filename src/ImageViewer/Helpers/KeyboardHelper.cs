@@ -55,6 +55,69 @@ public enum TopMenuTarget
     Settings,
 }
 
+/// <summary>
+/// 모달 대화 상자를 여는 메인 창 단축키.
+/// Wayland(Avalonia.Wayland)에서 KeyDown 도중 ShowDialog 로 부모 창이 비활성화되면
+/// KeyUp / wl_keyboard.leave 가 누락되어 키 반복 타이머가 멈추지 않고 대화 상자가
+/// 닫혔다 열렸다를 무한 반복하므로(Avalonia #22060, #22317), KeyUp 에서 실행한다.
+/// </summary>
+public enum DeferredDialogAction
+{
+    None,
+    OpenImageList,
+    DeleteFile,
+    OpenSettings,
+    OpenFile,
+    OpenFolder,
+}
+
+/// <summary>
+/// KeyDown 에서 예약한 동작을 같은 키의 KeyUp 에서 한 번만 실행하는 게이트.
+/// 창이 활성 상태인 동안 KeyUp 을 먼저 처리하게 해 Wayland 키 반복 타이머를 정상 종료시킨다.
+/// </summary>
+internal sealed class KeyUpActionGate<TAction> where TAction : struct, Enum
+{
+    private TAction _pendingAction;
+    private Key _pendingKey;
+
+    public bool HasPending => !EqualityComparer<TAction>.Default.Equals(_pendingAction, default);
+
+    public void Arm(Key key, TAction action)
+    {
+        _pendingKey = key;
+        _pendingAction = action;
+    }
+
+    /// <summary>다른 일반 키가 눌리면 예약을 취소한다 (같은 키의 반복 · 조합키 변화는 유지).</summary>
+    public void CancelIfOtherKey(Key key)
+    {
+        if (HasPending && key != _pendingKey && !KeyboardHelper.IsModifierKey(key))
+        {
+            Reset();
+        }
+    }
+
+    /// <summary>예약된 키가 떼어지면 해당 동작을 반환하고 상태를 초기화한다.</summary>
+    public bool TryConsume(Key key, out TAction action)
+    {
+        if (HasPending && key == _pendingKey)
+        {
+            action = _pendingAction;
+            Reset();
+            return true;
+        }
+
+        action = default;
+        return false;
+    }
+
+    public void Reset()
+    {
+        _pendingAction = default;
+        _pendingKey = Key.None;
+    }
+}
+
 public static class KeyboardHelper
 {
     public static ShortcutAction GetAction(Key key, KeyModifiers modifiers)
@@ -128,6 +191,40 @@ public static class KeyboardHelper
             _ => ShortcutAction.None,
         };
     }
+
+    /// <summary>
+    /// 모달 대화 상자를 여는 단축키를 판별한다 (KeyDown 에서 예약하고 KeyUp 에서 실행).
+    /// </summary>
+    public static DeferredDialogAction GetDeferredDialogAction(Key key, KeyModifiers modifiers)
+    {
+        if (key == Key.O)
+        {
+            if (modifiers is KeyModifiers.Control or KeyModifiers.Meta)
+            {
+                return DeferredDialogAction.OpenFile;
+            }
+
+            if (modifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift))
+            {
+                return DeferredDialogAction.OpenFolder;
+            }
+        }
+
+        return GetAction(key, modifiers) switch
+        {
+            ShortcutAction.OpenImageList => DeferredDialogAction.OpenImageList,
+            ShortcutAction.DeleteFile => DeferredDialogAction.DeleteFile,
+            ShortcutAction.OpenSettings => DeferredDialogAction.OpenSettings,
+            _ => DeferredDialogAction.None,
+        };
+    }
+
+    /// <summary>Ctrl / Shift / Alt / Meta 조합키 자체인지.</summary>
+    public static bool IsModifierKey(Key key) => key is
+        Key.LeftCtrl or Key.RightCtrl or
+        Key.LeftShift or Key.RightShift or
+        Key.LeftAlt or Key.RightAlt or
+        Key.LWin or Key.RWin;
 
     /// <summary>
     /// 텍스트 입력이나 값 조절 컨트롤에 포커스가 있으면 메인 단축키를 적용하지 않는다.

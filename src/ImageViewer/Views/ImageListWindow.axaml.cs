@@ -10,7 +10,16 @@ namespace ImageViewer.Views;
 
 public partial class ImageListWindow : Window
 {
+    private enum DialogKeyUpAction
+    {
+        None,
+        Accept,
+        Close,
+    }
+
     private readonly ImageListViewModel _vm;
+    private readonly KeyUpActionGate<DialogKeyUpAction> _pendingKeyUpAction = new();
+    private bool _closed;
 
     public ImageListWindow(ImageListViewModel viewModel)
     {
@@ -19,7 +28,9 @@ public partial class ImageListWindow : Window
         DataContext = viewModel;
 
         Opened += OnOpened;
+        Deactivated += (_, _) => _pendingKeyUpAction.Reset();
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, OnPreviewKeyUp, RoutingStrategies.Tunnel);
         ThumbnailStrip.AddHandler(PointerWheelChangedEvent, OnThumbnailPointerWheelChanged, RoutingStrategies.Tunnel);
         ThumbnailStrip.AddHandler(PointerPressedEvent, OnThumbnailPointerPressed, RoutingStrategies.Tunnel);
         ComicThumbnailStrip.AddHandler(PointerWheelChangedEvent, OnComicThumbnailPointerWheelChanged, RoutingStrategies.Tunnel);
@@ -28,11 +39,14 @@ public partial class ImageListWindow : Window
 
     private void OnOpened(object? sender, EventArgs e)
     {
+        Activate();
         ScrollSelectionIntoView(focusList: true);
     }
 
     /// <summary>
-    /// Esc 로 닫고, Enter 로 선택을 확정한다 (Linux/Wayland 에서 부모 창으로 키 이벤트가 새는 것을 방지).
+    /// Esc 로 닫고, Enter 로 선택을 확정한다.
+    /// 닫기/확정은 KeyDown 에서 예약하고 KeyUp 에서 실행해, 창이 닫힌 뒤 키 반복이나 눌린 키가
+    /// 부모 창(Enter 이미지 목록 다시 열기 · Esc 프로그램 종료)으로 새는 것을 방지한다.
     /// 위 · 아래 · Page Up · Page Down · Home · End 는 목록의 선택 자체를 옮긴다.
     /// (ListBox 에 맡기면 Page Up / Down 이나 포커스를 잃은 뒤의 방향키가 스크롤만 해서, Enter 가 이전 선택을 연다)
     /// </summary>
@@ -40,18 +54,41 @@ public partial class ImageListWindow : Window
     {
         if (KeyboardHelper.IsCloseDialogKey(e.Key, e.KeyModifiers))
         {
-            Close(false);
+            _pendingKeyUpAction.Arm(e.Key, DialogKeyUpAction.Close);
             e.Handled = true;
         }
-        else if (e.Key is Key.Enter or Key.Return)
+        else if (e.Key is Key.Enter or Key.Return && e.KeyModifiers == KeyModifiers.None)
         {
+            _pendingKeyUpAction.Arm(e.Key, DialogKeyUpAction.Accept);
             e.Handled = true;
-            Accept();
         }
         else if (e.KeyModifiers == KeyModifiers.None && ToNavigation(e.Key) is { } navigation)
         {
+            _pendingKeyUpAction.CancelIfOtherKey(e.Key);
             e.Handled = true;
             MoveSelection(navigation);
+        }
+        else
+        {
+            _pendingKeyUpAction.CancelIfOtherKey(e.Key);
+        }
+    }
+
+    private void OnPreviewKeyUp(object? sender, KeyEventArgs e)
+    {
+        if (!_pendingKeyUpAction.TryConsume(e.Key, out var action))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (action == DialogKeyUpAction.Close)
+        {
+            CloseOnce(false);
+        }
+        else if (action == DialogKeyUpAction.Accept)
+        {
+            Accept();
         }
     }
 
@@ -225,5 +262,16 @@ public partial class ImageListWindow : Window
 
     private void OnOk(object? sender, RoutedEventArgs e) => Accept();
 
-    private void Accept() => Close(_vm.Accept());
+    private void CloseOnce(bool result)
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        _closed = true;
+        Close(result);
+    }
+
+    private void Accept() => CloseOnce(_vm.Accept());
 }
