@@ -42,7 +42,7 @@ jobs:
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Determine release version
         id: meta
@@ -73,7 +73,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -102,7 +102,7 @@ jobs:
           if (-not (Test-Path "artifacts\installer\ImageViewer-${{ needs.prepare.outputs.version }}-setup.exe")) { throw "설치 프로그램이 없습니다." }
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ImageViewer-${{ needs.prepare.outputs.version }}-windows
           path: |
@@ -137,7 +137,7 @@ jobs:
             run_tests: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -189,7 +189,7 @@ jobs:
           fi
 
       - name: Upload ${{ matrix.rid }} artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ImageViewer-${{ needs.prepare.outputs.version }}-${{ matrix.rid }}
           path: artifacts/dist/ImageViewer-${{ needs.prepare.outputs.version }}-${{ matrix.rid }}.*
@@ -205,10 +205,10 @@ jobs:
     environment: release-signing
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -302,7 +302,7 @@ jobs:
 
       - name: Create GitHub Release (with CHANGELOG notes)
         if: steps.changelog.outputs.has_notes == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           target_commitish: ${{ github.sha }}
@@ -315,7 +315,7 @@ jobs:
 
       - name: Create GitHub Release (auto-generated fallback)
         if: steps.changelog.outputs.has_notes != 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           target_commitish: ${{ github.sha }}
