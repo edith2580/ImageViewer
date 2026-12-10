@@ -169,7 +169,7 @@ cargo build --release -p iv-app          # target/release/imageviewer(.exe)
   탐색기 메뉴 등록은 구성 요소 페이지의 선택 항목으로 동의를 받는다. v1.x 설치 위에 그대로 덮어 설치한다.
 - 제거 시 탐색기 메뉴 키(이미지 확장자 포함), 시작 메뉴 · 바탕 화면 바로 가기, 설치 폴더, 프로그램 추가/제거 정보를 삭제한다.
   사용자 설정(`%LOCALAPPDATA%\ImageViewer`)은 남긴다.
-- macOS 는 GitHub 비밀값(`MACOS_CERT_P12_BASE64` 등)이 있으면 Developer ID 로 서명 · 공증하고, 없으면 임시(ad-hoc) 서명한다 비밀값 준비는 [packaging/macos/SIGNING.md](packaging/macos/SIGNING.md).
+- macOS 는 GitHub 비밀값(`MACOS_CERT_P12_BASE64` 등)이 있으면 Developer ID 로 서명 · 공증하고, 없으면 임시(ad-hoc) 서명한다. 비밀값 준비는 [packaging/macos/SIGNING.md](packaging/macos/SIGNING.md) 를 본다.
 - MSI 패키지는 v2.0 부터 만들지 않는다.
 
 ## 자동 업데이트
