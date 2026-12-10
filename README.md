@@ -2,18 +2,22 @@
 
 크로스 플랫폼 이미지 뷰어. 일반 폴더와 압축 파일(ZIP · 7z · RAR · TAR) 내부의 이미지를 압축 해제 없이 빠르게 탐색한다.
 
-- 플랫폼: Windows 10 / 11, macOS, Linux
-- 기술 스택: C# / .NET 10 / Avalonia UI (MVVM) / Magick.NET (Q8, win-x64 OpenMP · 타 플랫폼 AnyCPU) / SkiaSharp (GIF · WebP 애니메이션) / SharpCompress
-- Rust 판(개발 중): `rust/` 폴더 (egui · wgpu). 같은 설정 파일 · 설치 폴더 · 탐색기 메뉴를 쓴다. 아래 [Rust 판](#rust-판-개발-중) 참고
+- 플랫폼: Windows 10 / 11 (x64), macOS (Apple Silicon · Intel), Linux (x64 · ARM64)
+- 기술 스택: Rust / egui · eframe (wgpu) / `image` 와 순수 Rust 디코더 / lcms2 (색 관리)
+- v2.0 은 v1.x(C# · .NET · Avalonia)를 Rust 로 다시 만든 버전이다. 설정 파일 · 설치 폴더 · 탐색기 메뉴 · 자동 업데이트를 그대로 이어받아,
+  v1.x 를 쓰던 사용자는 자동 업데이트로 v2.0 이 된다. 개발 구성 · 내부 구조 · v1.x 와 남은 차이는 [DEVELOPMENT.md](DEVELOPMENT.md) 에 정리한다.
 
 ## 주요 기능
 
 - 폴더 · 압축 파일 · 이미지 파일 열기 (명령행, 메뉴, 드래그 앤 드롭, 탐색기 우클릭 메뉴)
   - 압축 파일: ZIP · 7z · RAR(RAR5 포함) · TAR 와 만화책 형식 CBZ · CB7 · CBR · CBT. 형식은 확장자가 아니라 내용으로 판별
-  - 솔리드 압축(7z 기본값 · 솔리드 RAR)은 푼 이미지를 최대 256 MB 캐시해 썸네일 · 미리 읽기가 다시 풀지 않게 하고,
-    항목을 하나씩 열 수 없는 솔리드 RAR 은 앞으로만 읽는 순차 리더로 한 번에 푼다. 암호 · 분할 압축 · tar.gz 는 미지원
+  - 푼 이미지를 캐시해(솔리드 압축 256 MB, 그 밖 128 MB) 썸네일 · 미리 읽기 · 원본 다시 읽기가 같은 이미지를 다시 풀지 않는다.
+    솔리드 7z 는 블록을 한 번만 앞으로 읽고, 솔리드 RAR5 는 앞에서부터 한 번 풀며 필요한 항목을 캐시에 담는다
+  - RAR 은 RAR4 · RAR5, 분할 압축, SFX 를 읽는다. 읽지 못하는 항목(암호화, RAR4 솔리드의 두 번째 이후 항목, RAR7 압축 방식)은
+    목록에 남기고 이유를 보여 준다. 암호 걸린 압축 파일 · tar.gz 는 미지원
+  - ZIP 파일명: 올바른 UTF-8 이면 그대로, 아니면 OEM 코드 페이지(CP949 등)로 읽는다
 - 파일명 자연 정렬(image2 < image10), 처음/끝 순환 탐색
-- 표시 모드: 원본 / 폭 맞춤 / 높이 맞춤 / 꽉 차게(비율을 유지한 채 이미지 전체를 창에 맞춤, 기본값), 확대·축소
+- 표시 모드: 원본 크기 / 너비 맞춤 / 높이 맞춤 / 화면 맞춤(비율을 유지한 채 이미지 전체를 창에 맞춤, 기본값), 확대·축소
   (맞춤 모드는 작은 이미지도 표시 영역에 맞춰 확대)
 - 필터: 없음(기본값) / 부드럽게 / 부드럽게 + 선명하게 (화면 표시용 이미지에만 적용). 강도는 설정 > 필터에서 조절하며 화면 픽셀 기준이라 작은 이미지를 확대해 봐도 흐림이 같이 커지지 않는다 (부드럽게 기본 0.5)
 - 슬라이드쇼: 5~90초, 순차 / 랜덤(직전 이미지 연속 방지), 반복 옵션
@@ -41,13 +45,12 @@
   - 메뉴는 Alt + 메뉴 이름 옆 괄호 안 글자(예: `파일(F)` 은 Alt + F)로 열고, 열린 메뉴에서 항목 이름 옆 괄호 안 글자(예: `종료(X)`)를 누르면 그 항목을 실행한다.
     항목 오른쪽에는 해당 단축키를 표시한다
 - 창 / 테두리 없는 전체 화면 전환(Alt+Enter), 이미지 영역 드래그로 창 이동, 창 위치·설정 저장
-- 설정 > 정보: 프로그램 버전, 사용한 외부 라이브러리(버전 · 용도 · 라이선스 · 홈페이지 링크, .NET · Microsoft 제공 라이브러리 제외), 실행 환경(.NET · Windows).
-  버전은 실행 중 실제로 불러온 라이브러리에서 읽는다. '정보 복사'로 클립보드에 텍스트로 복사
+- 설정 > 정보: 프로그램 버전, 업데이트 확인 · 설치, 라이선스, 글꼴, 화면 색 상태, 설정 파일 위치
 
 ## 단축키
 
 프로그램의 **설정 > 단축키 안내** 창과 같은 내용이다 (Windows · Linux 기준, macOS 는 표 아래 참고).
-Rust 판 단축키 안내 창은 `rust/crates/iv-app/src/keyboard.rs` 의 `shortcut_groups` 에서 만든다. 단축키를 바꾸면 이 표도 함께 고친다.
+단축키 안내 창은 `crates/iv-app/src/keyboard.rs` 의 `shortcut_groups` 에서 만든다. 단축키를 바꾸면 이 표도 함께 고친다.
 
 **창 · 일반**
 
@@ -124,105 +127,75 @@ Rust 판 단축키 안내 창은 `rust/crates/iv-app/src/keyboard.rs` 의 `short
 - ⌘ + 휠 / ⇧ + 휠: 확대·축소 / 상하 이동
 - ⌫ 는 이전 이미지다. 메뉴 괄호 글자(액세스 키)는 macOS 관례에 따라 쓰지 않는다.
 
-C# 판은 표시 방식을 "폭 맞춤" · "꽉 차게 보기" 라고 부른다 (같은 기능).
+## 형식 지원
 
-## Rust 판 (개발 중)
+외부 네이티브 라이브러리 없이 순수 Rust 디코더를 쓴다 (형식은 확장자가 아니라 파일 내용으로 판별).
 
-C# 판을 Rust 로 옮기는 중이다. 코드는 `rust` 브랜치의 `rust/` 폴더에 있고, 자세한 구성 · 진행 상황 · C# 판과의 차이는
-[rust/README.md](rust/README.md) 에 정리한다.
-
-- 진행: 1~5단계 완료 (코어 · 압축 소스 · 디코딩 · 색 관리 · UI · OS 연동 · 업데이트 · 패키징). 6단계에서 C# 판과 바꿀지 정한다.
-- 설정 파일(`settings.json`) · 설치 폴더 · 탐색기 메뉴 · 업데이트 서명 키를 C# 판과 함께 쓴다.
-- 빌드 · 실행:
-
-  ```bash
-  cd rust
-  cargo test --workspace
-  cargo run -p iv-app -- "D:\Images"
-  ```
-
-- 패키징: `rust/packaging/` (Windows `build.ps1` + NSIS, macOS `.app` · dmg, Linux AppImage · tar.gz). 파일 이름은 C# 판과 같다.
-- GitHub Actions: `.github/workflows/rust-release.yml`. `rust-v<버전>` 태그(예: `rust-v1.2.0-beta.1`)를 푸시하면
-  Windows · macOS · Linux 를 빌드해 **사전 릴리스**로 올린다. 사전 릴리스는 자동 업데이트 대상(`releases/latest`)이 아니므로
-  기존 사용자에게 배포되지 않고, C# 판 `release.yml` 의 `v*.*.*` 태그와도 겹치지 않는다.
-  `rust` 브랜치에서 `rust/packaging/**` 이 바뀌면 릴리스 없이 빌드 결과만 아티팩트로 남긴다.
+| 형식 | 디코더 | 비고 |
+|---|---|---|
+| JPEG | zune-jpeg(원본), mozjpeg(축소 · CMYK/YCCK) | 화면 크기만큼 1/8 단위 축소 디코딩, Adobe 반전 CMYK |
+| PNG · GIF · WebP · BMP · ICO · CUR · TIFF · TGA · PNM · DDS · QOI | `image` | GIF/WebP 애니메이션, 다중 페이지 TIFF |
+| HDR · EXR | `image` | 선형 → sRGB 8bit |
+| JPEG XL | `jxl-oxide` | |
+| JPEG 2000 | `hayro-jpeg2000` | |
+| HEIC/HEIF | `heic-decoder` | 컨테이너 회전 적용 |
+| AVIF | `avif-decode` + rav1d (`vendor/avif-decode`) | |
+| PSD | `psd` | 합성 이미지 |
+| PCX | `image-extras` | |
+| 카메라 RAW | `rawler` | 썸네일은 내장 미리보기 |
 
 ## 빌드 · 실행 · 테스트
 
+[Rust](https://rustup.rs) (stable) 이 필요하다. Linux 는 `pkg-config libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev` 도 설치한다.
+
 ```bash
-dotnet build ImageViewer.sln
-dotnet run --project src/ImageViewer -- "D:\Images"
-dotnet test ImageViewer.sln
+cargo test --workspace
+cargo run -p iv-app -- "D:\Images"
+cargo build --release -p iv-app          # target/release/imageviewer(.exe)
 ```
 
 ## 배포
 
-### Windows (설치 프로그램 · 포터블)
+| 플랫폼 | 명령 | 결과 |
+|---|---|---|
+| Windows | `powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1` | `artifacts\installer\ImageViewer-<버전>-portable.exe`, `-setup.exe`, `SHA256SUMS.txt` |
+| macOS | `packaging/macos/package.sh <버전> <osx-arm64\|osx-x64> <실행 파일> <출력 폴더>` | `ImageViewer-<버전>-<rid>.tar.gz`(.app), `.dmg` |
+| Linux | `packaging/linux/package.sh <버전> <linux-x64\|linux-arm64> <실행 파일> <출력 폴더>` | `ImageViewer-<버전>-<rid>.tar.gz`(실행 파일 하나), `.AppImage` |
 
-```powershell
-powershell -ExecutionPolicy Bypass -File build\publish.ps1
-```
-
-- `artifacts\publish\win-x64` 에 Self-contained 실행 파일을 만든다 (.NET 설치 불필요).
-- [NSIS 3](https://nsis.sourceforge.io) 이 설치되어 있으면 `artifacts\installer\ImageViewer-<버전>-setup.exe` 설치 프로그램도 만든다
-  (`src/ImageViewer.Installer/ImageViewer.nsi`).
-- 설치 프로그램은 관리자 권한 없이 현재 사용자로 설치한다 (`%LOCALAPPDATA%\Programs\ImageViewer`, 64비트 Windows 전용).
-  탐색기 메뉴 등록은 구성 요소 페이지의 선택 항목으로 동의를 받는다.
+- Windows `build.ps1` 은 테스트 → 릴리스 빌드(C 런타임 정적 링크, VC++ 재배포 패키지 불필요) → 포터블 exe → NSIS 설치 프로그램 → `SHA256SUMS.txt` 순서로 만든다.
+  `-SkipTests` · `-SkipInstaller` 로 단계를 건너뛸 수 있고, [NSIS 3](https://nsis.sourceforge.io) 이 없으면 설치 프로그램은 건너뛴다.
+  환경 변수 `IMAGEVIEWER_UPDATE_SIGNING_KEY` 에 서명 키(PEM) 경로를 넣으면 `SHA256SUMS.txt.sig` 도 만든다.
+- 설치 프로그램(`packaging/windows/ImageViewer.nsi`)은 관리자 권한 없이 현재 사용자로 설치한다 (`%LOCALAPPDATA%\Programs\ImageViewer`, 64비트 Windows 전용).
+  탐색기 메뉴 등록은 구성 요소 페이지의 선택 항목으로 동의를 받는다. v1.x 설치 위에 그대로 덮어 설치한다.
 - 제거 시 탐색기 메뉴 키(이미지 확장자 포함), 시작 메뉴 · 바탕 화면 바로 가기, 설치 폴더, 프로그램 추가/제거 정보를 삭제한다.
   사용자 설정(`%LOCALAPPDATA%\ImageViewer`)은 남긴다.
-- 포터블 단일 실행 파일 `ImageViewer-<버전>-portable.exe`, Windows Installer 패키지 `ImageViewer-<버전>.msi` (`src/ImageViewer.Installer/ImageViewer.wxs`, WiX Toolset v5), 그리고 배포 파일들의 확인값 `SHA256SUMS.txt` 도 함께 만든다.
-- GitHub Actions (`.github/workflows/release.yml`): `v*.*.*` 태그를 푸시하거나 Actions 탭에서 수동 실행(`workflow_dispatch`)하면 테스트를 실행한 뒤 무설치(`-portable.exe`), 설치 파일(`-setup.exe`), MSI(`.msi`), `SHA256SUMS.txt` 를 자동으로 빌드해 GitHub Release 에 배포한다.
-
-### 크로스 플랫폼 빌드 · 배포 (Windows / macOS / Linux)
-
-`net10.0` 타겟과 `Magick.NET-Q8-AnyCPU`를 사용하므로 Windows에서도 macOS / Linux용 실행 파일을 크로스 컴파일할 수 있다 (`win-x64` 빌드 시에는 자동으로 OpenMP x64 빌드가 선택된다).
-
-```bash
-# Windows (x64)
-dotnet publish src/ImageViewer/ImageViewer.csproj -c Release -r win-x64 --self-contained -o artifacts/publish/win-x64
-
-# macOS (Apple Silicon)
-dotnet publish src/ImageViewer/ImageViewer.csproj -c Release -r osx-arm64 --self-contained -o artifacts/publish/osx-arm64
-
-# macOS (Intel)
-dotnet publish src/ImageViewer/ImageViewer.csproj -c Release -r osx-x64 --self-contained -o artifacts/publish/osx-x64
-
-# Linux (x64)
-dotnet publish src/ImageViewer/ImageViewer.csproj -c Release -r linux-x64 --self-contained -o artifacts/publish/linux-x64
-
-# Linux (ARM64)
-dotnet publish src/ImageViewer/ImageViewer.csproj -c Release -r linux-arm64 --self-contained -o artifacts/publish/linux-arm64
-```
-
-- macOS에서 실행 권한이 필요하면 `chmod +x artifacts/publish/osx-arm64/ImageViewer` 후 실행한다.
-- 단일 실행 파일로 묶으려면 위 명령에 `-p:PublishSingleFile=true` 를 추가한다.
-- 탐색기 우클릭 메뉴 · 기본 앱 등록 · 자동 설치 업데이트는 Windows 전용 기능으로, macOS / Linux 에서는 자동으로 비활성화된다.
+- macOS 는 GitHub 비밀값(`MACOS_CERT_P12_BASE64` 등)이 있으면 Developer ID 로 서명 · 공증하고, 없으면 임시(ad-hoc) 서명한다.
+- MSI 패키지는 v2.0 부터 만들지 않는다.
 
 ## 자동 업데이트
 
-GitHub 저장소(`ImageViewer.csproj` 의 `UpdateRepository`, 현재 `edith2580/ImageViewer`)의 **최신 릴리스**로 업데이트한다.
+GitHub 저장소(`crates/iv-update/src/lib.rs` 의 `REPOSITORY`, 현재 `edith2580/ImageViewer`)의 **최신 릴리스**로 업데이트한다.
 저장소가 **공개(public)** 여야 한다 (비공개면 릴리스 정보를 읽지 못해 "최신 버전"으로 처리된다).
 
 - 시작 5초 뒤, 20시간에 한 번 최신 릴리스를 확인한다 (설정 > 업데이트에서 끌 수 있음, 설정 > 정보 > **업데이트 확인** 으로 직접 확인).
   새 버전이 있으면 메인 창 오른쪽 위에 알림: **지금 업데이트** / **이 버전 건너뛰기** / 변경 내용 / 닫기.
 - 다운로드 중에는 알림 · 정보 창의 **취소** 로 멈출 수 있고, 30초 동안 받은 데이터가 없으면(서버 · 연결이 멈춤) 스스로 중단한다.
-  받다 만 파일은 지우고, **지금 업데이트** 로 다시 받을 수 있다.
 - 받은 파일은 SHA-256 이 맞을 때만 쓴다. 값은 릴리스의 `SHA256SUMS.txt` 에서 찾고, 그 파일은
-  `SHA256SUMS.txt.sig` (ECDSA P-256 / SHA-256 서명) 를 앱에 들어 있는 공개키(`ImageViewer.csproj` 의 `UpdatePublicKey`)로
-  확인한 뒤에만 믿는다. GitHub 가 계산한 파일 digest 는 같은 릴리스에서 오므로 진위 확인에 쓰지 않고, 있으면 값이 같은지만 본다.
-  서명이 없거나 맞지 않으면 설치하지 않고 다운로드 페이지를 안내한다.
+  `SHA256SUMS.txt.sig` (ECDSA P-256 / SHA-256 서명) 를 앱에 들어 있는 공개키(`crates/iv-update/src/lib.rs` 의 `PUBLIC_KEY`)로
+  확인한 뒤에만 믿는다. 서명이 없거나 맞지 않으면 설치하지 않고 다운로드 페이지를 안내한다.
   (릴리스 파일과 확인값을 함께 바꿀 수 있는 사람도 서명 키 없이는 자동 업데이트로 프로그램을 바꿔치기할 수 없다)
-- **설치 버전** (설치 폴더가 프로그램 추가/제거 정보의 InstallLocation 과 같음): `ImageViewer-x.y.z-setup.exe` 를 `%TEMP%` 에 받고,
+- **설치 버전** (Windows, 설치 폴더가 프로그램 추가/제거 정보의 InstallLocation 과 같음): `ImageViewer-x.y.z-setup.exe` 를 받고,
   앱을 종료한 뒤 `setup.exe /S /RELAUNCH=<보던 경로>` 로 조용히 설치한다. 설치 프로그램은 앱이 끝나기를 기다렸다가 덮어쓰고
   다시 실행한다. 관리자 권한 창은 뜨지 않는다. 탐색기 메뉴는 이미 등록된 경우에만 다시 등록한다.
-- **포터블** (단일 실행 파일): `ImageViewer-x.y.z-portable.exe` 를 exe 옆에 `ImageViewer.exe.new` 로 받고,
+- **포터블** (Windows 단일 실행 파일): `ImageViewer-x.y.z-portable.exe` 를 exe 옆에 `ImageViewer.exe.new` 로 받고,
   `ImageViewer.exe` → `.old`, `.new` → `ImageViewer.exe` 로 바꿔 끼운 뒤 보던 경로로 다시 실행한다. 새 버전이 시작하면서 `.old` 를 지운다.
-  파일 이름 · 경로가 그대로라 바로 가기와 탐색기 메뉴가 그대로 동작한다. 폴더에 쓸 수 없으면 다운로드 페이지를 안내한다.
-- 개발 빌드(exe 옆에 ImageViewer.dll 이 있는 빌드)는 자동 설치하지 않고 다운로드 페이지만 연다.
-  Debug 빌드는 환경 변수 `IMAGEVIEWER_UPDATE_FEED=http://127.0.0.1:8765/` 로 로컬 테스트 서버를 가리킬 수 있다 (`releases/latest` 를 읽는다).
+- macOS · Linux 는 새 버전을 알리고 다운로드 페이지를 연다.
+- 개발(debug) 빌드는 자동 설치하지 않는다. 환경 변수 `IMAGEVIEWER_UPDATE_FEED`(예: `http://127.0.0.1:8765/`) ·
+  `IMAGEVIEWER_UPDATE_KIND`(`portable` · `installed`) · `IMAGEVIEWER_UPDATE_PUBLIC_KEY` 로 로컬 시험 서버를 가리킬 수 있다.
+- 사전 릴리스 버전(`2.1.0-beta.1`)은 `2.1.0` 으로 보고 비교한다.
 
-릴리스 절차: 아래 **GitHub Actions 릴리스 워크플로 가이드** 를 따른다 (태그를 푸시하면 빌드 · 서명 · 배포).
-파일 이름은 바꾸지 않는다 (`-setup.exe` / `-portable.exe` 로 끝나는 파일을 찾는다).
+릴리스 절차: 아래 **GitHub Actions 릴리스 가이드** 를 따른다 (태그를 푸시하면 빌드 · 서명 · 배포).
+파일 이름은 바꾸지 않는다 (v1.x 를 포함한 모든 버전이 `-setup.exe` / `-portable.exe` 로 끝나는 파일을 찾는다).
 
 ### 업데이트 서명 키
 
@@ -231,13 +204,13 @@ GitHub 저장소(`ImageViewer.csproj` 의 `UpdateRepository`, 현재 `edith2580/
   (저장소 쓰기 권한이 있는 토큰이 새어도, 승인 없이는 서명된 릴리스를 만들 수 없다)
 - 비밀키는 저장소에 넣지 않는다. 처음 만든 키는 개발 PC 의 `%USERPROFILE%\.imageviewer-signing\update-signing-key.pem` 에 있다.
   **잃어버리면 이후 버전을 자동 업데이트로 배포할 수 없으므로** 암호 관리자 등 안전한 곳에 따로 보관한다.
-- 키를 바꾸면 `ImageViewer.csproj` 의 `UpdatePublicKey` 도 함께 바꾼다. 이전 공개키를 가진 버전은 새 키로 서명한 릴리스를
+- 키를 바꾸면 `crates/iv-update/src/lib.rs` 의 `PUBLIC_KEY` 와 그 값을 확인하는 테스트(`embedded_values_match_v1_releases`)도 함께 바꾼다. 이전 공개키를 가진 버전은 새 키로 서명한 릴리스를
   자동 설치하지 못하므로, 그 사용자들은 한 번 직접 내려받아 설치해야 한다.
 - 새 키 만들기 (Git for Windows 의 openssl):
 
   ```bash
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out update-signing-key.pem
-  openssl pkey -in update-signing-key.pem -pubout -outform DER | base64 -w0   # → UpdatePublicKey 값
+  openssl pkey -in update-signing-key.pem -pubout -outform DER | base64 -w0   # → PUBLIC_KEY 값
   ```
 
 ## Windows 탐색기 연동
@@ -271,22 +244,22 @@ GitHub 저장소(`ImageViewer.csproj` 의 `UpdateRepository`, 현재 `edith2580/
 | sRGB | 항상 sRGB (광색역 색은 sRGB 범위로 줄인다) |
 | Display P3 / Adobe RGB 모니터로 간주 | 프로필이 없는 광색역 모니터용 |
 
-- Avalonia 는 화면에 색 공간을 지정하지 않아 macOS · Windows 모두 앱이 그린 값이 모니터에 그대로 간다. 그래서 이미지를 디코딩할 때 출력 색 공간으로 변환한다
-  (프로필 없는 이미지는 sRGB 로 간주, CMYK 는 프로필이 없으면 US Web Coated SWOP).
-- 모니터 프로필: Windows 는 디스플레이에 지정된 ICC (색 관리 / 디스플레이 설정), macOS 는 화면 색 공간(NSScreen.colorSpace). Linux 는 sRGB.
-  창을 다른 모니터로 옮기거나 다시 활성화하면 다시 읽고, 바뀌면 이미지 · 썸네일을 다시 만든다.
-- GIF / WebP 애니메이션은 SkiaSharp 가 프레임을 디코딩하면서 같은 색 공간으로 변환한다 (LUT 기반 모니터 프로필은 Skia 가 읽지 못해 sRGB).
+- 이미지를 디코딩할 때 lcms2 로 출력 색 공간에 맞춰 변환한다 (프로필 없는 이미지는 sRGB 로 간주).
+  CMYK 는 포함된 ICC 프로필이 있으면 그것으로, 없으면 단순 공식으로 바꾼다.
+- 모니터 프로필: Windows 는 디스플레이에 지정된 ICC 를 읽고, 창을 다른 모니터로 옮기면 다시 읽는다. macOS · Linux 는 sRGB.
 - 이미지 정보(Tab)에 원본 색 프로필과 화면 출력 색 공간을 표시한다.
 - 회색조 이미지는 변환하지 않는다.
 
 ## 설정 파일
 
-`%LOCALAPPDATA%\ImageViewer\settings.json` (없거나 손상되면 기본값 사용, 종료 시 저장).
-여러 창을 띄운 경우 저장할 때 그 창에서 바꾼 값만 지금 파일 위에 반영하므로, 다른 창이 바꾼 설정을 지우지 않는다.
+`%LOCALAPPDATA%\ImageViewer\settings.json` (macOS · Linux 는 각 OS 의 설정 폴더 아래 `ImageViewer`). 없거나 손상되면 기본값을 쓰고,
+바꾼 값은 1초 뒤 자동 저장한다. v1.x(C# 판)와 같은 파일 · 같은 형식이라 업데이트해도 설정이 그대로 이어지며, 모르는 항목은 저장할 때 보존한다.
+여러 창을 띄운 경우 저장할 때 그 창에서 바꾼 값만 지금 파일 위에 반영하므로(3방향 병합, `settings.json.lock` 파일 잠금), 다른 창이 바꾼 설정을 지우지 않는다.
+개발할 때는 환경 변수 `IMAGEVIEWER_SETTINGS` 로 다른 설정 파일을 쓸 수 있다.
 로그는 `%LOCALAPPDATA%\ImageViewer\logs` 에 7일간 보관하며, 메시지 · 오류(스택 추적 포함)의 전체 경로는 파일명만 남긴다 (예: `…\a.jpg`).
 여러 창이 같은 파일에 쓰면 차례로 기다렸다가 쓴다.
 
-## 1차 버전 정책 (계획서 14장)
+## 동작 정책
 
 | 항목                    | 결정                                                                                                                                                                                                                               |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -299,138 +272,92 @@ GitHub 저장소(`ImageViewer.csproj` 의 `UpdateRepository`, 현재 `edith2580/
 | ICO                     | 가장 큰 프레임 표시                                                                                                                                                                                                                |
 | 회전 · 반전             | 화면 표시에만 적용, 파일은 변경하지 않음, 다른 이미지로 이동하면 초기화                                                                                                                                                            |
 | 폴더 감시               | 0.7초 동안 변경을 모아 한 번에 반영, 현재 이미지가 지워지면 같은 위치의 이미지 표시                                                                                                                                                |
-| SVG · PDF · PS 등       | 미지원: 지원 형식만 허용(내용으로 판별) + ImageMagick 보안 정책으로 스크립트·문서 코더와 외부 프로그램 실행 차단                                                                                                                                         |
+| SVG · PDF · PS 등       | 미지원: 지원 형식만 허용(내용으로 판별)                                                                                                                                                                                            |
 | 마우스 휠               | 기본 이전/다음 이미지 (Ctrl+휠 확대·축소), 설정으로 바꿀 수 있음                                                                                                                                                                   |
 | 슬라이드쇼 중 수동 이동 | 타이머 재시작                                                                                                                                                                                                                      |
 | 중복 실행               | 다중 실행 허용 (탐색기에서 연 경로마다 새 창)                                                                                                                                                                                      |
 | 투명 이미지             | 배경색 위에 표시 (설정에서 체크무늬 배경 선택 가능)                                                                                                                                                                                |
 
-## 표시 속도
+## 표시 속도 · 메모리
 
-- JPEG 는 화면에 필요한 크기 이상이 되는 가장 작은 비율(n/8)로 디코딩한다 (libjpeg 축소 디코딩).
-  원본 크기 보기 · 확대 · 창 확대로 더 큰 해상도가 필요해지면 원본을 백그라운드에서 다시 읽어 바꿔 그린다.
-- 화면보다 조금(60% 이상) 큰 이미지는 CPU 로 다시 줄이지 않고 화면 표시 단계(WPF 고품질 스케일링)에서 줄인다.
-- Magick.NET 은 멀티코어(OpenMP) x64 빌드를 쓴다. 8000×6000 → 1280×960 축소가 단일 스레드 빌드의 1,027ms 에서
-  218ms 로 빨라진다. (그래서 x64 전용)
-- 이미 지나간 이미지의 디코딩 · 축소(중간에 멈출 수 없음)가 작업 자리를 차지하고 있으면, 지금 보려는 이미지는
-  기다리지 않고 바로 시작한다. 큰 이미지 사이의 작은 이미지가 그 뒤에서 기다리던 문제를 없앤다.
-- 표시에 0.3초 이상 걸린 이미지는 로그(%LOCALAPPDATA%\ImageViewer\logs)에 "느린 표시"로 단계별 시간을 남긴다.
-- 이동 방향의 다음 두 장과 반대 방향 한 장을 미리 디코딩하고 현재 보기 조건으로 렌더링까지 해 둔다.
-  빠르게 연속으로 넘기면(0.6초 이내) 진행 방향으로 네 장까지 미리 읽고, 두 장씩 병렬로 처리한다.
-- 슬라이드쇼 재생 중에는 재생 순서(랜덤이면 시작할 때 섞은 목록)의 다음 이미지도 미리 읽는다.
-- 미리 읽기는 별도 대기열에서 처리해 지금 보려는 이미지의 로딩을 막지 않는다. 미리 읽는 중인 이미지로 이동하면
-  처음부터 다시 읽지 않고 그 결과를 이어받는다. 로딩 표시는 0.5초 이상 걸릴 때만 나타난다.
-- 고화질이 0.25초 안에 준비되지 않으면(미리 읽지 않은 먼 이미지 · 아주 큰 이미지) 이미 만들어 둔 썸네일을
-  흐리게 늘려 같은 위치 · 크기에 먼저 보여 주고, 고화질이 준비되면 바꾼다. 썸네일이 없거나 원본 크기 보기
-  모드이면 이전 이미지를 그대로 둔다. 0.5초가 지나면 로딩 게이지도 함께 표시한다.
-
-측정 (test.zip: JPEG 31장 · PNG 1장, 최대 2592×1728, 1280×800 창 · 폭 맞춤):
-
-| 항목                                                 | 1.0.1        | 현재       |
-| ---------------------------------------------------- | ------------ | ---------- |
-| 한 장 디코딩 + 렌더링 (평균 / 최대)                  | 186 / 475 ms | 36 / 95 ms |
-| → 키 0.15초 간격 연속 이동 (평균 / 최대)             | 183 / 284 ms | 20 / 49 ms |
-| → 키 0.1초 간격 연속 이동 (평균 / 최대)              | 209 / 305 ms | 22 / 53 ms |
-| 랜덤 슬라이드쇼 전환 (평균 / 최대)                   | 107 / 297 ms | 15 / 21 ms |
-| 랜덤 슬라이드쇼 중 0.15초 간격 키 이동 (평균 / 최대) | 191 / 333 ms | 22 / 49 ms |
-
-전체 화면 (2560×1440): 이미지가 화면보다 작거나 비슷해 축소 디코딩을 할 수 없으므로 한 장 처리 시간은
-평균 49ms · 최대 137ms 로 늘지만, 미리 읽기 덕분에 이동 지연은 창 모드와 같은 수준이다
-(→ 키 0.1~0.3초 간격 평균 25~35ms, 랜덤 슬라이드쇼 전환 평균 16ms · 최대 30ms).
-
-## 메모리 · 안전 한도
-
+- JPEG 는 화면에 필요한 크기 이상이 되는 가장 작은 비율(n/8)로 디코딩한다. 원본 크기 보기 · 확대로 더 큰 해상도가 필요해지면
+  원본을 백그라운드에서 다시 읽어 바꿔 그린다.
+- 이동 방향의 다음 이미지와 반대 방향 이미지를 미리 디코딩하고, 미리 읽기는 별도 대기열에서 처리해 지금 보려는 이미지를 막지 않는다.
+  미리 읽는 중인 이미지로 이동하면 그 결과를 이어받는다. 슬라이드쇼는 재생 순서의 다음 이미지를 미리 읽는다.
+- 고화질이 늦으면 이미 만든 썸네일을 같은 위치 · 크기에 먼저 보여 주고, 고화질이 준비되면 바꾼다.
 - 디코딩 전에 픽셀 수를 검사 (기본 150 MP, 설정 가능), 압축 파일 항목은 실제 압축 해제 바이트 수로 한도 검사 (기본 512 MB, 최대 2047 MB).
-  헤더에 적힌 크기는 믿지 않고 버퍼를 최대 16 MB 만 미리 잡은 뒤 읽으면서 늘린다
-- 디코딩 결과(최대 8개)와 표시용 비트맵은 크기 제한 LRU 캐시, 썸네일은 최근 300개만 메모리에 유지
-- 디코딩·리사이즈·필터는 백그라운드에서 수행하고, 오래된 요청 결과는 버전/취소 토큰으로 폐기
-- GIF / WebP 애니메이션은 SkiaSharp 로 첫 프레임만 바로 읽고, 나머지 프레임은 재생하면서 차례로 디코딩한다.
-  (ImageMagick 은 첫 프레임만 요청해도 모든 프레임을 풀어서, 1080×1920 · 267프레임 WebP 에 8.5초 · 1.8GB 가 들었다)
-  - 모든 프레임이 512 MB 안에 들어가면(필요하면 화면에 필요한 크기까지 줄여서) 한 번만 디코딩해 보관한다.
-  - 넘으면 재생 위치 앞쪽 128 MB 만큼만 미리 디코딩해 두고 지나간 프레임은 버린다 (위 WebP: 메모리 약 470 MB, CPU 약 5%).
-  - 프레임 시각은 실제 경과 시간 기준으로 맞춰, 타이머 지연이 쌓여 재생이 느려지지 않게 한다.
+- 디코딩 결과와 화면용 이미지는 크기 제한 LRU 캐시, 큰 이미지는 타일 텍스처로 나눠 GPU 에 올린다.
+- GIF / WebP 애니메이션: 모든 프레임이 512 MB 안에 들어가면 한 번만 디코딩해 보관하고,
+  넘으면 재생 위치 앞쪽 128 MB 만큼만 미리 디코딩해 두고 지나간 프레임은 버린다. 프레임 시각은 실제 경과 시간 기준으로 맞춘다.
 
 ## 프로젝트 구조
 
 ```text
-src/ImageViewer/            Avalonia UI 앱 (Models, ViewModels, Views, Services, Helpers)
-  Services/ImageSources/    IImageSource, FolderImageSource, ZipImageSource
-  Services/Updates/         UpdateService (릴리스 확인 · 다운로드 · SHA-256), UpdateInstaller (설치 / 포터블 교체)
-src/ImageViewer.Installer/  NSIS 설치 스크립트 (ImageViewer.nsi), WiX MSI 스크립트 (ImageViewer.wxs)
-.github/workflows/          GitHub Actions 자동 빌드 · 릴리스 배포 (release.yml: C# 판, rust-release.yml: Rust 판 사전 릴리스)
-tests/ImageViewer.Tests/             단위 테스트 (배율 계산, 탐색, 슬라이드쇼, 설정, 단축키 등)
-tests/ImageViewer.IntegrationTests/  통합 테스트 (폴더/압축 파일 소스, 디코딩, 렌더링, 썸네일)
-build/publish.ps1           게시 + 설치 프로그램 생성 스크립트
-rust/                       Rust 판 (rust 브랜치): crates/iv-core · iv-sources · iv-color · iv-decode · iv-shell · iv-update · iv-app,
-                            packaging/ (NSIS · macOS · Linux 패키징 스크립트), README.md
+crates/iv-core/       모델 · 설정(settings.json) · 자연 정렬 · 탐색 · 코믹 펼침 · 슬라이드쇼 순서 · 배율 계산 · LRU 캐시 · 로그
+crates/iv-sources/    폴더 · ZIP · 7z · RAR · TAR 이미지 소스와 압축 항목 캐시
+crates/iv-color/      lcms2 색 변환, 출력 프로필, 모니터 프로필 · HDR 감지
+crates/iv-decode/     형식 판별 · 디코딩 · 애니메이션 · EXIF/메타 정보 · 필터 · 화면용 렌더링 · 썸네일
+crates/iv-shell/      탐색기 메뉴 · Windows 기본 앱 등록, Linux 데스크톱 엔트리
+crates/iv-update/     릴리스 확인 · 서명 검증 · 다운로드 · 설치 / 포터블 교체
+crates/iv-app/        실행 파일 imageviewer: egui UI (창 · 메뉴 · 하단 바 · 대화 상자 · 단축키)
+vendor/avif-decode/   asm 기본 기능을 끈 avif-decode 사본
+packaging/            windows/ (build.ps1, NSIS), macos/ (.app · dmg), linux/ (AppImage · tar.gz)
+.github/workflows/    release.yml: 빌드 · 서명 · GitHub 릴리스
 ```
 
-## GitHub Actions 릴리스 워크플로 가이드
+## GitHub Actions 릴리스 가이드
 
-`.github/workflows/release.yml` 워크플로는 Windows 환경(`windows-latest`)에서 전체 테스트를 실행한 뒤 아래 배포 파일을 자동으로 빌드하고 GitHub Release에 등록한다.
+`.github/workflows/release.yml` 은 Windows · macOS(arm64 · x64) · Linux(x64 · arm64)를 빌드하고(Windows · macOS arm64 · Linux x64 는 테스트 포함),
+배포 파일을 모아 서명한 뒤 GitHub Release 에 올린다.
 마지막 릴리스 단계는 `release-signing` 환경에서 실행되므로, 환경에 승인자를 걸어 두었다면 Actions 화면에서 **Review deployments → Approve** 를 눌러야 서명 · 배포가 진행된다.
 
-| 파일 이름                         | 설명                                                                 |
-| --------------------------------- | -------------------------------------------------------------------- |
-| `ImageViewer-<버전>-portable.exe` | 무설치 단일 실행 파일 (포터블 버전 자동 업데이트 대상)               |
-| `ImageViewer-<버전>-setup.exe`    | NSIS 설치 프로그램 (설치 버전 자동 업데이트 대상)                    |
-| `ImageViewer-<버전>.msi`          | Windows Installer (MSI) 설치 패키지                                  |
-| `SHA256SUMS.txt`                  | 배포 파일들의 SHA-256 무결성 해시 목록                               |
-| `SHA256SUMS.txt.sig`              | `SHA256SUMS.txt` 의 서명 (없거나 맞지 않으면 앱이 자동 업데이트 안 함) |
+| 파일 이름                                  | 설명                                                                   |
+| ------------------------------------------ | ---------------------------------------------------------------------- |
+| `ImageViewer-<버전>-portable.exe`          | Windows 무설치 단일 실행 파일 (포터블 버전 자동 업데이트 대상)         |
+| `ImageViewer-<버전>-setup.exe`             | Windows NSIS 설치 프로그램 (설치 버전 자동 업데이트 대상)              |
+| `ImageViewer-<버전>-osx-arm64.dmg` / `.tar.gz` | macOS (Apple Silicon)                                              |
+| `ImageViewer-<버전>-osx-x64.dmg` / `.tar.gz`   | macOS (Intel)                                                      |
+| `ImageViewer-<버전>-linux-x64.AppImage` / `.tar.gz` | Linux (x64)                                                   |
+| `ImageViewer-<버전>-linux-arm64.AppImage` / `.tar.gz` | Linux (ARM64)                                               |
+| `SHA256SUMS.txt`                           | 배포 파일들의 SHA-256 해시 목록                                        |
+| `SHA256SUMS.txt.sig`                       | `SHA256SUMS.txt` 의 서명 (없거나 맞지 않으면 앱이 자동 업데이트 안 함) |
 
 ---
 
 ### 방법 1: Git 태그를 푸시하여 자동 배포 (권장)
 
-`v*.*.*` 형식의 태그를 원격 저장소에 푸시하면 GitHub Actions가 자동으로 실행되어 버전 동기화 → 빌드 → GitHub Release 생성 및 파일 업로드까지 완료한다.
+1. `CHANGELOG.md` 맨 위에 `## v<버전>` 절을 쓴다. 릴리스 노트로 그대로 쓰인다 (없으면 GitHub 자동 생성 노트).
+2. `Cargo.toml` 의 `[workspace.package] version` 을 새 버전으로 바꾸고 커밋한다 (태그만 올려도 빌드할 때 맞춰 주지만, 저장소의 버전도 맞춰 두는 편이 좋다).
+3. 태그를 푸시한다.
 
 ```powershell
-# 1. 변경 사항 커밋 및 main 브랜치 푸시
-git add -A
-git commit -m "Release v1.0.7"
 git push origin main
-
-# 2. 버전 태그 생성 및 푸시 (푸시 즉시 GitHub Actions 실행)
-git tag -a v1.0.7 -m "ImageViewer v1.0.7"
-git push origin v1.0.7
+git tag -a v2.0.0 -m "ImageViewer v2.0.0"
+git push origin v2.0.0
 ```
 
-> **참고**: 워크플로가 실행될 때 태그 이름(`v1.0.7`)에서 버전(`1.0.7`)을 추출하여 `ImageViewer.csproj`, `app.manifest`, `ImageViewer.nsi`의 버전을 빌드 전에 자동으로 맞춰 주므로 태그만 푸시해도 해당 버전으로 빌드된다.
+- 태그 이름(`v2.0.0`)에서 버전(`2.0.0`)을 꺼내 빌드 전에 `Cargo.toml` 버전을 맞춘다. 설치 프로그램 · 실행 파일 · macOS 번들 버전도 이 값을 쓴다.
+- 태그에 `-` 가 들어 있으면(예: `v2.1.0-beta.1`) **사전 릴리스**로 올린다. 사전 릴리스는 `releases/latest` 가 아니므로 자동 업데이트로 배포되지 않는다.
+  정식 버전(`v2.1.0`)은 바로 기존 사용자에게 자동 업데이트로 간다.
 
 ---
 
 ### 방법 2: GitHub 웹 페이지(Actions 탭)에서 수동 실행
 
-명령행에서 태그를 푸시하지 않고 GitHub 웹 화면에서 직접 빌드를 실행할 수도 있다.
-
-1. GitHub 저장소의 **Actions** 탭으로 이동한다.
-2. 왼쪽 워크플로 목록에서 **Release** 를 선택한다.
-3. 오른쪽 위의 **Run workflow** 버튼을 클릭한다.
-4. **릴리스 태그** 입력란을 용도에 맞게 입력한 뒤 **Run workflow** (초록색 버튼)를 누른다:
-   - **GitHub Release까지 바로 배포할 때**: `v1.0.7` 처럼 태그 이름을 입력한다. 해당 태그로 새 GitHub Release가 만들어지고 4개 파일이 첨부된다.
-   - **릴리스 없이 빌드 파일만 테스트/확인할 때**: 입력란을 **비워 두고** 실행한다. `ImageViewer.csproj`의 현재 `<Version>` 값으로 빌드한 뒤 워크플로 실행 결과 하단의 **Artifacts** 섹션(`ImageViewer-<버전>-installers`)에 파일을 올려 주므로 다운로드하여 테스트할 수 있다.
+1. GitHub 저장소의 **Actions** 탭 → 왼쪽 목록의 **Release** → 오른쪽 위 **Run workflow**.
+2. **릴리스 태그** 입력란:
+   - **GitHub Release 까지 배포할 때**: `v2.0.0` 처럼 태그 이름을 넣는다. 그 태그로 릴리스를 만들고 위 파일을 모두 올린다.
+   - **릴리스 없이 빌드만 확인할 때**: 비워 둔다. `Cargo.toml` 의 현재 버전으로 빌드해 실행 결과의 **Artifacts** 에 플랫폼별 파일을 올린다.
 
 ---
 
-### 방법 3: 로컬 PC에서 직접 빌드하여 수동 업로드
-
-GitHub Actions를 거치지 않고 로컬 PC에서 직접 4개 파일을 생성하려면 아래 명령을 실행한다.
+### 방법 3: 로컬 PC에서 Windows 파일만 직접 빌드
 
 ```powershell
-# 1. 버전 수정 후 전체 빌드 (테스트 + 포터블 EXE + NSIS Setup EXE + WiX MSI + SHA256SUMS.txt)
-powershell -ExecutionPolicy Bypass -File build\publish.ps1
-
-# (선택 옵션)
-# - 테스트 생략: powershell -ExecutionPolicy Bypass -File build\publish.ps1 -SkipTests
-# - MSI 생략:   powershell -ExecutionPolicy Bypass -File build\publish.ps1 -SkipMsi
-# - 자동 업데이트 서명: 실행 전에 서명 키 경로를 지정하면 SHA256SUMS.txt.sig 도 만든다
-#   $env:IMAGEVIEWER_UPDATE_SIGNING_KEY = "$env:USERPROFILE\.imageviewer-signing\update-signing-key.pem"
+$env:IMAGEVIEWER_UPDATE_SIGNING_KEY = "$env:USERPROFILE\.imageviewer-signing\update-signing-key.pem"   # 서명할 때만
+powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Version 2.0.0
 ```
 
-빌드가 완료되면 `artifacts\installer\` 폴더에 생성된 아래 파일들을 GitHub **Releases → Draft a new release** 화면에서 태그(`v<버전>`)와 함께 직접 업로드한다:
-
-- `artifacts\installer\ImageViewer-<버전>-setup.exe`
-- `artifacts\installer\ImageViewer-<버전>.msi`
-- `artifacts\installer\ImageViewer-<버전>-portable.exe`
-- `artifacts\installer\SHA256SUMS.txt`
-- `artifacts\installer\SHA256SUMS.txt.sig` (서명 키를 지정했을 때만 생긴다. 없으면 이 릴리스는 자동 업데이트되지 않는다)
+`artifacts\installer\` 의 `-setup.exe` · `-portable.exe` · `SHA256SUMS.txt` · `SHA256SUMS.txt.sig` 를 GitHub **Releases → Draft a new release** 에서
+태그(`v<버전>`)와 함께 올린다. 서명 파일이 없으면 이 릴리스는 자동 업데이트되지 않는다.
+macOS · Linux 파일까지 한 번에 만들려면 방법 1 · 2 를 쓴다.

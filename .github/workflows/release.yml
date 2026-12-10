@@ -1,5 +1,16 @@
 name: Release
 
+# ImageViewer 빌드 · 패키징 · GitHub 릴리스.
+#
+# - 태그 v<버전> (예: v2.0.0): Windows · macOS(arm64 · x64) · Linux(x64 · arm64) 를 빌드하고,
+#   SHA256SUMS.txt 에 서명해 GitHub 릴리스를 만든다. 릴리스 노트는 CHANGELOG.md 의 "## v<버전>" 절에서 가져온다.
+#   정식 릴리스는 releases/latest 가 되어 기존 사용자(v1.x C# 판 포함)에게 자동 업데이트로 간다.
+# - 태그에 "-" 가 들어 있으면 (예: v2.1.0-beta.1) 사전 릴리스로 올린다 (자동 업데이트 대상이 아니다).
+# - 수동 실행(workflow_dispatch): 태그를 넣으면 위와 같이 릴리스, 비워 두면 빌드 결과만 아티팩트로 남긴다.
+#
+# 자동 업데이트는 파일 이름(-setup.exe / -portable.exe / SHA256SUMS.txt(.sig))과
+# release-signing 환경의 UPDATE_SIGNING_KEY 서명으로 동작한다. 이름이나 키를 바꾸면 기존 사용자는 수동 설치해야 한다.
+
 on:
   push:
     tags:
@@ -7,12 +18,19 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "릴리스 태그 (예: v1.0.7, 비워두면 빌드 아티팩트만 생성)"
+        description: "릴리스 태그 (예: v2.0.0, 비워 두면 빌드 아티팩트만)"
         required: false
         type: string
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
   prepare:
@@ -21,81 +39,67 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
-
+      prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Determine release version
         id: meta
-        shell: pwsh
+        shell: bash
         run: |
-          $tag = "${{ github.event.inputs.tag }}"
-          if (-not $tag -and "${{ github.ref_type }}" -eq "tag") {
-            $tag = "${{ github.ref_name }}"
-          }
-
-          if ($tag) {
-            $version = $tag -replace '^[vV]', ''
-            Write-Host "Using version from tag: $version ($tag)"
-          } else {
-            [xml]$csprojXml = Get-Content "src/ImageViewer/ImageViewer.csproj" -Encoding UTF8
-            $version = ($csprojXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
-            Write-Host "Using version from csproj: $version (artifact-only run)"
-          }
-
-          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag }}"
+          if [ -z "$tag" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+          fi
+          if [ -n "$tag" ]; then
+            case "$tag" in
+              v[0-9]*|V[0-9]*) version="${tag#[vV]}" ;;
+              *) echo "::error::태그는 v<버전> 형식이어야 합니다: $tag"; exit 1 ;;
+            esac
+          else
+            version=$(grep -m1 -oP '^version\s*=\s*"\K[^"]+' Cargo.toml)
+          fi
+          case "$version" in *-*) prerelease=true ;; *) prerelease=false ;; esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "version=$version tag=$tag prerelease=$prerelease"
 
   build-windows:
-    name: Build Windows (Portable / EXE / MSI)
+    name: Build Windows (Portable / Setup EXE)
     needs: prepare
     runs-on: windows-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "10.0.x"
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
 
       - name: Sync version
         if: needs.prepare.outputs.tag != ''
-        shell: pwsh
+        shell: bash
         run: |
-          $version = "${{ needs.prepare.outputs.version }}"
+          sed -i -E '0,/^version = "[^"]+"/s//version = "${{ needs.prepare.outputs.version }}"/' Cargo.toml
+          cargo update --workspace
 
-          $csprojPath = "src/ImageViewer/ImageViewer.csproj"
-          $csproj = [IO.File]::ReadAllText($csprojPath, [Text.Encoding]::UTF8)
-          $csproj = $csproj -replace '<Version>[^<]+</Version>', "<Version>$version</Version>"
-          [IO.File]::WriteAllText($csprojPath, $csproj, (New-Object Text.UTF8Encoding $false))
-
-          $manifestPath = "src/ImageViewer/app.manifest"
-          $manifest = [IO.File]::ReadAllText($manifestPath, [Text.Encoding]::UTF8)
-          $manifest = $manifest -replace 'assemblyIdentity version="[^"]+"', "assemblyIdentity version=`"$version.0`""
-          [IO.File]::WriteAllText($manifestPath, $manifest, (New-Object Text.UTF8Encoding $false))
-
-          $nsiPath = "src/ImageViewer.Installer/ImageViewer.nsi"
-          $nsi = [IO.File]::ReadAllText($nsiPath, [Text.Encoding]::UTF8)
-          $nsi = $nsi -replace '!define VERSION "[^"]+"', "!define VERSION `"$version`""
-          [IO.File]::WriteAllText($nsiPath, $nsi, (New-Object Text.UTF8Encoding $true))
-
-      - name: Ensure NSIS & WiX Toolset
+      - name: Ensure NSIS
         shell: pwsh
         run: |
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
             choco install nsis -y --no-progress
           }
-          dotnet tool update --global wix --version 5.0.2
 
-      - name: Build Portable EXE, NSIS Setup EXE, and MSI
+      - name: Test, build portable EXE and NSIS setup
         shell: pwsh
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File build\publish.ps1
+          powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Version "${{ needs.prepare.outputs.version }}"
+          if (-not (Test-Path "artifacts\installer\ImageViewer-${{ needs.prepare.outputs.version }}-setup.exe")) { throw "설치 프로그램이 없습니다." }
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -104,7 +108,6 @@ jobs:
           path: |
             artifacts/installer/ImageViewer-${{ needs.prepare.outputs.version }}-portable.exe
             artifacts/installer/ImageViewer-${{ needs.prepare.outputs.version }}-setup.exe
-            artifacts/installer/ImageViewer-${{ needs.prepare.outputs.version }}.msi
           if-no-files-found: error
 
   build-unix:
@@ -117,50 +120,58 @@ jobs:
         include:
           - rid: osx-arm64
             os: macos-latest
+            target: aarch64-apple-darwin
             run_tests: true
           - rid: osx-x64
             os: macos-latest
+            target: x86_64-apple-darwin
             run_tests: false
+          # 오래된 배포판에서도 실행되도록 glibc 가 낮은 22.04 에서 만든다.
           - rid: linux-x64
-            os: ubuntu-latest
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
             run_tests: true
           - rid: linux-arm64
-            os: ubuntu-latest
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
             run_tests: false
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@v4
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
-          dotnet-version: "10.0.x"
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install Linux build dependencies
+        if: startsWith(matrix.rid, 'linux-')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev
 
       - name: Sync version
         if: needs.prepare.outputs.tag != ''
-        shell: pwsh
+        shell: bash
         run: |
-          $version = "${{ needs.prepare.outputs.version }}"
-          $csprojPath = "src/ImageViewer/ImageViewer.csproj"
-          $csproj = [IO.File]::ReadAllText($csprojPath, [Text.Encoding]::UTF8)
-          $csproj = $csproj -replace '<Version>[^<]+</Version>', "<Version>$version</Version>"
-          [IO.File]::WriteAllText($csprojPath, $csproj, (New-Object Text.UTF8Encoding $false))
+          if [[ "$RUNNER_OS" == "macOS" ]]; then SED_I=(-i ''); else SED_I=(-i); fi
+          sed "${SED_I[@]}" -E '1,/^version = "[^"]+"/s/^version = "[^"]+"/version = "${{ needs.prepare.outputs.version }}"/' Cargo.toml
+          cargo update --workspace
 
       - name: Run unit tests
         if: matrix.run_tests
-        run: dotnet test tests/ImageViewer.Tests/ImageViewer.Tests.csproj -c Release
+        run: cargo test --workspace
 
-      - name: Publish (${{ matrix.rid }})
-        run: |
-          dotnet publish src/ImageViewer/ImageViewer.csproj \
-            -c Release \
-            -r ${{ matrix.rid }} \
-            --self-contained \
-            -p:PublishSingleFile=true \
-            -o artifacts/publish/${{ matrix.rid }}
+      - name: Build (${{ matrix.target }})
+        run: cargo build --release -p iv-app --target ${{ matrix.target }}
 
-      - name: Package archive
+      - name: Package
         shell: bash
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
@@ -169,250 +180,12 @@ jobs:
           APPLE_TEAM_ID: GMXNVH8YU9
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          mkdir -p artifacts/dist
-          PUB_DIR="artifacts/publish/${{ matrix.rid }}"
-          chmod +x "$PUB_DIR/ImageViewer"
-          rm -f "$PUB_DIR"/*.pdb
-
+          set -euo pipefail
+          BIN="target/${{ matrix.target }}/release/imageviewer"
           if [[ "${{ matrix.rid }}" == osx-* ]]; then
-            APP_DIR="artifacts/bundle/${{ matrix.rid }}/ImageViewer.app"
-            mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
-            cp -R "$PUB_DIR/"* "$APP_DIR/Contents/MacOS/"
-            cp src/ImageViewer/Resources/ImageViewer.icns "$APP_DIR/Contents/Resources/ImageViewer.icns"
-            chmod +x "$APP_DIR/Contents/MacOS/ImageViewer"
-
-            cat > "$APP_DIR/Contents/Info.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key>
-            <string>ImageViewer</string>
-            <key>CFBundleDisplayName</key>
-            <string>ImageViewer</string>
-            <key>CFBundleIdentifier</key>
-            <string>com.edith2580.imageviewer</string>
-            <key>CFBundleVersion</key>
-            <string>${{ needs.prepare.outputs.version }}</string>
-            <key>CFBundleShortVersionString</key>
-            <string>${{ needs.prepare.outputs.version }}</string>
-            <key>CFBundleExecutable</key>
-            <string>ImageViewer</string>
-            <key>CFBundleIconFile</key>
-            <string>ImageViewer</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>LSMinimumSystemVersion</key>
-            <string>12.0</string>
-            <key>NSHighResolutionCapable</key>
-            <true/>
-            <key>CFBundleDocumentTypes</key>
-            <array>
-              <dict>
-                <key>CFBundleTypeName</key>
-                <string>Image</string>
-                <key>CFBundleTypeRole</key>
-                <string>Viewer</string>
-                <key>LSHandlerRank</key>
-                <string>Alternate</string>
-                <key>LSItemContentTypes</key>
-                <array>
-                  <string>public.image</string>
-                  <string>public.jpeg</string>
-                  <string>public.png</string>
-                  <string>com.compuserve.gif</string>
-                  <string>org.webmproject.webp</string>
-                  <string>public.tiff</string>
-                  <string>com.microsoft.bmp</string>
-                  <string>public.heic</string>
-                  <string>public.heif</string>
-                  <string>public.avif</string>
-                  <string>com.microsoft.ico</string>
-                  <string>com.adobe.photoshop-image</string>
-                  <string>public.camera-raw-image</string>
-                </array>
-                <key>CFBundleTypeExtensions</key>
-                <array>
-                  <string>jpg</string><string>jpeg</string><string>jpe</string><string>jfif</string>
-                  <string>png</string><string>apng</string>
-                  <string>bmp</string><string>dib</string>
-                  <string>gif</string>
-                  <string>tif</string><string>tiff</string>
-                  <string>webp</string>
-                  <string>heic</string><string>heif</string><string>avif</string>
-                  <string>ico</string><string>cur</string>
-                  <string>jxl</string><string>jp2</string><string>j2k</string>
-                  <string>tga</string><string>psd</string><string>dds</string><string>pcx</string><string>qoi</string>
-                  <string>ppm</string><string>pgm</string><string>pbm</string><string>pnm</string>
-                  <string>hdr</string><string>exr</string>
-                  <string>dng</string><string>cr2</string><string>cr3</string><string>nef</string>
-                  <string>arw</string><string>orf</string><string>rw2</string><string>raf</string>
-                </array>
-              </dict>
-              <dict>
-                <key>CFBundleTypeName</key>
-                <string>Archive</string>
-                <key>CFBundleTypeRole</key>
-                <string>Viewer</string>
-                <key>LSHandlerRank</key>
-                <string>Alternate</string>
-                <key>LSItemContentTypes</key>
-                <array>
-                  <string>public.zip-archive</string>
-                  <string>org.7-zip.7-zip-archive</string>
-                  <string>com.rarlab.rar-archive</string>
-                  <string>public.tar-archive</string>
-                </array>
-                <key>CFBundleTypeExtensions</key>
-                <array>
-                  <string>zip</string><string>cbz</string>
-                  <string>7z</string><string>cb7</string>
-                  <string>rar</string><string>cbr</string>
-                  <string>tar</string><string>cbt</string>
-                </array>
-              </dict>
-              <dict>
-                <key>CFBundleTypeName</key>
-                <string>Folder</string>
-                <key>CFBundleTypeRole</key>
-                <string>Viewer</string>
-                <key>LSHandlerRank</key>
-                <string>Alternate</string>
-                <key>LSItemContentTypes</key>
-                <array>
-                  <string>public.folder</string>
-                </array>
-              </dict>
-            </array>
-          </dict>
-          </plist>
-          EOF
-
-            SIGN_IDENTITY=""
-            KEYCHAIN_PATH="$RUNNER_TEMP/build-${{ matrix.rid }}.keychain-db"
-            if [ -n "$MACOS_CERT_P12_BASE64" ]; then
-              trap 'security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true' EXIT
-              P12_PATH="$RUNNER_TEMP/cert-${{ matrix.rid }}.p12"
-              echo "$MACOS_CERT_P12_BASE64" | base64 --decode > "$P12_PATH"
-
-              KEYCHAIN_PASS="temp-keychain-pass"
-              security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-              security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-              security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-              security import "$P12_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-              security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-              security list-keychain -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
-              rm -f "$P12_PATH"
-
-              SIGN_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "Developer ID Application" | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-              if [ -z "$SIGN_IDENTITY" ]; then
-                SIGN_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "$APPLE_TEAM_ID" | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-              fi
-              echo "Using signing identity: $SIGN_IDENTITY"
-            fi
-
-            if [ -n "$SIGN_IDENTITY" ]; then
-              for f in "$APP_DIR/Contents/MacOS/"*.dylib; do
-                [ -e "$f" ] && codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$f"
-              done
-              codesign --force --options runtime --timestamp --entitlements build/entitlements.plist --sign "$SIGN_IDENTITY" "$APP_DIR/Contents/MacOS/ImageViewer"
-              codesign --force --options runtime --timestamp --entitlements build/entitlements.plist --sign "$SIGN_IDENTITY" "$APP_DIR"
-
-              if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_PASSWORD" ]; then
-                APP_ZIP="$RUNNER_TEMP/ImageViewer-${{ matrix.rid }}.zip"
-                ditto -c -k --keepParent "$APP_DIR" "$APP_ZIP"
-                xcrun notarytool submit "$APP_ZIP" \
-                  --apple-id "$APPLE_ID" \
-                  --team-id "$APPLE_TEAM_ID" \
-                  --password "$APPLE_APP_PASSWORD" \
-                  --wait
-                rm -f "$APP_ZIP"
-                xcrun stapler staple "$APP_DIR"
-              fi
-            else
-              for f in "$APP_DIR/Contents/MacOS/"*.dylib; do
-                [ -e "$f" ] && codesign --force --sign - "$f"
-              done
-              codesign --force --deep --sign - "$APP_DIR"
-            fi
-
-            tar -czf "artifacts/dist/ImageViewer-${{ needs.prepare.outputs.version }}-${{ matrix.rid }}.tar.gz" \
-              -C "artifacts/bundle/${{ matrix.rid }}" ImageViewer.app
-
-            DMG_STAGING="artifacts/dmg/${{ matrix.rid }}"
-            DMG_PATH="artifacts/dist/ImageViewer-${{ needs.prepare.outputs.version }}-${{ matrix.rid }}.dmg"
-            rm -rf "$DMG_STAGING"
-            mkdir -p "$DMG_STAGING"
-            cp -R "$APP_DIR" "$DMG_STAGING/"
-            ln -s /Applications "$DMG_STAGING/Applications"
-            hdiutil create -volname "ImageViewer" \
-              -srcfolder "$DMG_STAGING" \
-              -ov -format UDZO \
-              "$DMG_PATH"
-
-            if [ -n "$SIGN_IDENTITY" ]; then
-              codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_PATH"
-              if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_PASSWORD" ]; then
-                xcrun notarytool submit "$DMG_PATH" \
-                  --apple-id "$APPLE_ID" \
-                  --team-id "$APPLE_TEAM_ID" \
-                  --password "$APPLE_APP_PASSWORD" \
-                  --wait
-                xcrun stapler staple "$DMG_PATH"
-              fi
-            fi
+            bash packaging/macos/package.sh "${{ needs.prepare.outputs.version }}" "${{ matrix.rid }}" "$BIN" artifacts/dist
           else
-            tar -czf "artifacts/dist/ImageViewer-${{ needs.prepare.outputs.version }}-${{ matrix.rid }}.tar.gz" \
-              -C "$PUB_DIR" .
-
-            if [[ "${{ matrix.rid }}" == linux-x64 ]]; then
-              APPIMAGE_ARCH="x86_64"
-            else
-              APPIMAGE_ARCH="aarch64"
-            fi
-
-            APPDIR="artifacts/appdir/${{ matrix.rid }}/ImageViewer.AppDir"
-            rm -rf "$APPDIR"
-            mkdir -p "$APPDIR/usr/bin" \
-                     "$APPDIR/usr/share/applications" \
-                     "$APPDIR/usr/share/icons/hicolor/256x256/apps"
-
-            cp -R "$PUB_DIR/"* "$APPDIR/usr/bin/"
-            chmod +x "$APPDIR/usr/bin/ImageViewer"
-
-            cp src/ImageViewer/Resources/ImageViewer.png "$APPDIR/ImageViewer.png"
-            cp src/ImageViewer/Resources/ImageViewer.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/ImageViewer.png"
-            ln -sf ImageViewer.png "$APPDIR/.DirIcon"
-
-            cat > "$APPDIR/ImageViewer.desktop" <<'EOF'
-          [Desktop Entry]
-          Type=Application
-          Name=ImageViewer
-          Comment=Cross-platform image viewer for folders and archives (ZIP, 7z, RAR, TAR)
-          Exec=ImageViewer %F
-          Icon=ImageViewer
-          Terminal=false
-          Categories=Graphics;Viewer;
-          MimeType=image/jpeg;image/png;image/gif;image/webp;image/bmp;image/tiff;image/heic;image/heif;image/avif;image/x-icon;image/jxl;image/jp2;image/x-tga;image/vnd.adobe.photoshop;image/x-portable-pixmap;image/x-portable-graymap;image/x-portable-bitmap;image/x-portable-anymap;image/x-dcraw;application/zip;application/vnd.comicbook+zip;application/x-7z-compressed;application/x-cb7;application/vnd.rar;application/x-rar;application/x-rar-compressed;application/vnd.comicbook-rar;application/x-cbr;application/x-tar;application/x-cbt;inode/directory;
-          EOF
-            cp "$APPDIR/ImageViewer.desktop" "$APPDIR/usr/share/applications/ImageViewer.desktop"
-
-            cat > "$APPDIR/AppRun" <<'EOF'
-          #!/bin/sh
-          HERE="$(dirname "$(readlink -f "$0")")"
-          export LD_LIBRARY_PATH="$HERE/usr/bin:${LD_LIBRARY_PATH:-}"
-          exec "$HERE/usr/bin/ImageViewer" "$@"
-          EOF
-            chmod +x "$APPDIR/AppRun"
-
-            APPIMAGETOOL="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
-            curl -fSL -o "$APPIMAGETOOL" \
-              "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
-            chmod +x "$APPIMAGETOOL"
-
-            APPIMAGE_OUT="artifacts/dist/ImageViewer-${{ needs.prepare.outputs.version }}-${{ matrix.rid }}.AppImage"
-            APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" --no-appstream "$APPDIR" "$APPIMAGE_OUT"
-            chmod +x "$APPIMAGE_OUT"
+            bash packaging/linux/package.sh "${{ needs.prepare.outputs.version }}" "${{ matrix.rid }}" "$BIN" artifacts/dist
           fi
 
       - name: Upload ${{ matrix.rid }} artifact
@@ -430,7 +203,6 @@ jobs:
     # 자동 업데이트 서명 키(UPDATE_SIGNING_KEY)는 이 환경의 비밀값으로만 둔다.
     # 환경에 "Required reviewers" 를 걸어 두면 릴리스마다 승인한 뒤에만 서명 · 배포된다.
     environment: release-signing
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -448,7 +220,7 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      # 앱은 SHA256SUMS.txt.sig 를 앱에 들어 있는 공개키(ImageViewer.csproj 의 UpdatePublicKey)로 확인한 뒤에만
+      # 앱은 SHA256SUMS.txt.sig 를 앱에 들어 있는 공개키(iv-update 의 PUBLIC_KEY)로 확인한 뒤에만
       # 확인값을 믿고 업데이트를 설치한다. 서명이 없거나 키가 맞지 않으면 릴리스를 만들지 않는다.
       - name: Sign SHA256SUMS.txt
         shell: bash
@@ -457,10 +229,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${UPDATE_SIGNING_KEY:-}" ]; then
-            echo "::error::release-signing 환경에 UPDATE_SIGNING_KEY 비밀값이 없습니다. README 의 '업데이트 서명 키' 를 참고하세요."
+            echo "::error::release-signing 환경에 UPDATE_SIGNING_KEY 비밀값이 없습니다."
             exit 1
           fi
-
           umask 077
           KEY="$RUNNER_TEMP/update-signing-key.pem"
           printf '%s\n' "$UPDATE_SIGNING_KEY" > "$KEY"
@@ -470,7 +241,7 @@ jobs:
           base64 -w0 "$RUNNER_TEMP/sig.der" > dist/SHA256SUMS.txt.sig
 
           # 앱에 들어 있는 공개키로 다시 확인한다 (비밀값과 공개키가 짝이 맞지 않으면 여기서 멈춘다).
-          PUBLIC_KEY=$(grep -oP 'Include="UpdatePublicKey" Value="\K[^"]+' src/ImageViewer/ImageViewer.csproj)
+          PUBLIC_KEY=$(grep -oP 'pub const PUBLIC_KEY: &str = "\K[^"]+' crates/iv-update/src/lib.rs)
           printf '%s' "$PUBLIC_KEY" | base64 -d > "$RUNNER_TEMP/pub.der"
           openssl dgst -sha256 -verify "$RUNNER_TEMP/pub.der" -keyform DER \
             -signature "$RUNNER_TEMP/sig.der" dist/SHA256SUMS.txt
@@ -534,11 +305,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: ImageViewer v${{ needs.prepare.outputs.version }}
           body_path: release-notes.md
           generate_release_notes: false
           draft: false
-          prerelease: false
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
           files: dist/*
 
       - name: Create GitHub Release (auto-generated fallback)
@@ -546,8 +318,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: ImageViewer v${{ needs.prepare.outputs.version }}
           generate_release_notes: true
           draft: false
-          prerelease: false
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
           files: dist/*
