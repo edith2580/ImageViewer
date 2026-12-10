@@ -6,7 +6,7 @@ name: Release
 #   SHA256SUMS.txt 에 서명해 GitHub 릴리스를 만든다. 릴리스 노트는 CHANGELOG.md 의 "## v<버전>" 절에서 가져온다.
 #   정식 릴리스는 releases/latest 가 되어 기존 사용자(v1.x C# 판 포함)에게 자동 업데이트로 간다.
 # - 태그에 "-" 가 들어 있으면 (예: v2.1.0-beta.1) 사전 릴리스로 올린다 (자동 업데이트 대상이 아니다).
-# - 수동 실행(workflow_dispatch): 태그를 넣으면 위와 같이 릴리스, 비워 두면 빌드 결과만 아티팩트로 남긴다.
+# - 태그 푸시로만 실행한다 (브랜치 푸시 · 수동 실행으로는 돌지 않는다).
 #
 # 자동 업데이트는 파일 이름(-setup.exe / -portable.exe / SHA256SUMS.txt(.sig))과
 # release-signing 환경의 UPDATE_SIGNING_KEY 서명으로 동작한다. 이름이나 키를 바꾸면 기존 사용자는 수동 설치해야 한다.
@@ -15,12 +15,6 @@ on:
   push:
     tags:
       - "v*.*.*"
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "릴리스 태그 (예: v2.0.0, 비워 두면 빌드 아티팩트만)"
-        required: false
-        type: string
 
 permissions:
   contents: write
@@ -49,18 +43,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="${{ github.event.inputs.tag }}"
-          if [ -z "$tag" ] && [ "${{ github.ref_type }}" = "tag" ]; then
-            tag="${{ github.ref_name }}"
-          fi
-          if [ -n "$tag" ]; then
-            case "$tag" in
-              v[0-9]*|V[0-9]*) version="${tag#[vV]}" ;;
-              *) echo "::error::태그는 v<버전> 형식이어야 합니다: $tag"; exit 1 ;;
-            esac
-          else
-            version=$(grep -m1 -oP '^version\s*=\s*"\K[^"]+' Cargo.toml)
-          fi
+          tag="${{ github.ref_name }}"
+          case "$tag" in
+            v[0-9]*) version="${tag#v}" ;;
+            *) echo "::error::태그는 v<버전> 형식이어야 합니다: $tag"; exit 1 ;;
+          esac
           case "$version" in *-*) prerelease=true ;; *) prerelease=false ;; esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -82,7 +69,6 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Sync version
-        if: needs.prepare.outputs.tag != ''
         shell: bash
         run: |
           sed -i -E '0,/^version = "[^"]+"/s//version = "${{ needs.prepare.outputs.version }}"/' Cargo.toml
@@ -157,7 +143,6 @@ jobs:
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev
 
       - name: Sync version
-        if: needs.prepare.outputs.tag != ''
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == "macOS" ]]; then SED_I=(-i ''); else SED_I=(-i); fi
@@ -198,7 +183,6 @@ jobs:
   release:
     name: Create GitHub Release
     needs: [prepare, build-windows, build-unix]
-    if: needs.prepare.outputs.tag != ''
     runs-on: ubuntu-latest
     # 자동 업데이트 서명 키(UPDATE_SIGNING_KEY)는 이 환경의 비밀값으로만 둔다.
     # 환경에 "Required reviewers" 를 걸어 두면 릴리스마다 승인한 뒤에만 서명 · 배포된다.

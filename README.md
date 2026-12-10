@@ -339,19 +339,12 @@ git push origin v2.0.0
 - 태그 이름(`v2.0.0`)에서 버전(`2.0.0`)을 꺼내 빌드 전에 `Cargo.toml` 버전을 맞춘다. 설치 프로그램 · 실행 파일 · macOS 번들 버전도 이 값을 쓴다.
 - 태그에 `-` 가 들어 있으면(예: `v2.1.0-beta.1`) **사전 릴리스**로 올린다. 사전 릴리스는 `releases/latest` 가 아니므로 자동 업데이트로 배포되지 않는다.
   정식 버전(`v2.1.0`)은 바로 기존 사용자에게 자동 업데이트로 간다.
+- 워크플로는 `v*.*.*` 태그 푸시로만 실행된다. 브랜치 푸시나 Actions 탭의 수동 실행으로는 돌지 않는다.
+  정식 배포 전에 전체 빌드를 확인하려면 사전 릴리스 태그(예: `v2.1.0-beta.1`)를 먼저 올린다.
 
 ---
 
-### 방법 2: GitHub 웹 페이지(Actions 탭)에서 수동 실행
-
-1. GitHub 저장소의 **Actions** 탭 → 왼쪽 목록의 **Release** → 오른쪽 위 **Run workflow**.
-2. **릴리스 태그** 입력란:
-   - **GitHub Release 까지 배포할 때**: `v2.0.0` 처럼 태그 이름을 넣는다. 그 태그로 릴리스를 만들고 위 파일을 모두 올린다.
-   - **릴리스 없이 빌드만 확인할 때**: 비워 둔다. `Cargo.toml` 의 현재 버전으로 빌드해 실행 결과의 **Artifacts** 에 플랫폼별 파일을 올린다.
-
----
-
-### 방법 3: 로컬 PC에서 Windows 파일만 직접 빌드
+### 방법 2: 로컬 PC에서 Windows 파일만 직접 빌드
 
 ```powershell
 $env:IMAGEVIEWER_UPDATE_SIGNING_KEY = "$env:USERPROFILE\.imageviewer-signing\update-signing-key.pem"   # 서명할 때만
@@ -360,4 +353,4 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Version 2.
 
 `artifacts\installer\` 의 `-setup.exe` · `-portable.exe` · `SHA256SUMS.txt` · `SHA256SUMS.txt.sig` 를 GitHub **Releases → Draft a new release** 에서
 태그(`v<버전>`)와 함께 올린다. 서명 파일이 없으면 이 릴리스는 자동 업데이트되지 않는다.
-macOS · Linux 파일까지 한 번에 만들려면 방법 1 · 2 를 쓴다.
+macOS · Linux 파일까지 한 번에 만들려면 방법 1 을 쓴다.
