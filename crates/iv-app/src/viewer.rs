@@ -13,11 +13,11 @@ use iv_core::comic::{self, ComicSpread};
 use iv_core::navigation::Navigation;
 use iv_core::resize::{self, DecodeTarget, DisplayLayout};
 use iv_core::settings::{SettingsStore, ViewerSettings};
-use iv_core::slideshow::SlideShowOrder;
+use iv_core::slideshow::{SlideShowOrder, SplitMix64};
 use iv_core::transform::ImageTransform;
 use iv_core::{
     CancelToken, ComicReadingDirection, DisplayMode, ImageFilter, ImageInfo, ImageSourceType,
-    MetadataItem, SlideShowMode,
+    MetadataItem, SlideShowMode, SlideTransition,
 };
 use iv_decode::{DecodeError, DecodedImage, ImageLoader, Renderer, ThumbnailService};
 use iv_sources::ImageSource;
@@ -25,6 +25,7 @@ use iv_sources::ImageSource;
 use crate::info::{self, ColorPanelInfo};
 use crate::playback::{self, Playback};
 use crate::texture::{PreparedImage, TiledTexture, texture_options};
+use crate::transition::{self, Effect, Outgoing, Transition};
 use crate::watch;
 
 /// OSD 표시 시간.
@@ -198,6 +199,10 @@ pub struct Viewer {
     slideshow_due: Instant,
     last_direction: i32,
     last_manual_navigation: Option<Instant>,
+    /// 진행 중이거나 다음 이미지를 기다리는 전환 효과.
+    pub transition: Option<Transition>,
+    transition_rng: SplitMix64,
+    last_effect: Option<Effect>,
     rapid_navigation: bool,
 
     // 썸네일
@@ -288,6 +293,9 @@ impl Viewer {
             slideshow_due: now,
             last_direction: 1,
             last_manual_navigation: None,
+            transition: None,
+            transition_rng: SplitMix64::from_time(),
+            last_effect: None,
             rapid_navigation: false,
             thumbs: HashMap::new(),
             thumb_generation: 0,
@@ -446,6 +454,7 @@ impl Viewer {
         self.decoded = None;
         self.second = None;
         self.shown = None;
+        self.transition = None;
         self.requested = None;
         self.stop_animation();
         self.error = None;
@@ -858,6 +867,7 @@ impl Viewer {
                 self.decoded = None;
                 self.second = None;
                 self.shown = None;
+                self.transition = None;
                 self.requested = None;
                 self.stop_animation();
                 log::warn!("이미지를 읽지 못했습니다: {name}: {}", e.message());
@@ -1521,8 +1531,12 @@ impl Viewer {
         if Some(index) == self.current_index() && self.decoded.is_some() {
             return;
         }
-        if manual && self.slideshow_playing {
-            self.restart_slideshow_timer();
+        if manual {
+            // 직접 넘기면 전환 효과 없이 바로 바꾼다.
+            self.transition = None;
+            if self.slideshow_playing {
+                self.restart_slideshow_timer();
+            }
         }
         self.nav.move_to(index);
         self.page = 0;
@@ -1747,6 +1761,80 @@ impl Viewer {
         self.slideshow.repeat = repeat;
     }
 
+    pub fn set_slideshow_transition(&mut self, t: SlideTransition) {
+        self.settings_mut().slideshow.transition = t;
+        self.show_osd(format!("전환 효과: {}", transition::transition_name(t)));
+    }
+
+    pub fn set_slideshow_transition_ms(&mut self, ms: i32) {
+        self.settings_mut().slideshow.transition_ms =
+            iv_core::settings::SlideShowSettings::clamp_transition_ms(ms);
+    }
+
+    /// 지금 보이는 이미지를 잡아 두고, 다음 이미지가 화면에 올라오면 전환 효과를 시작하게 한다.
+    /// 지금 이미지가 다 그려지지 않았거나 효과가 `없음` 이면 바로 바꾼다.
+    fn begin_transition(&mut self, direction: f32) {
+        self.transition = None;
+        let s = self.settings().slideshow.clone();
+        let Some(effect) =
+            transition::pick(s.transition, self.last_effect, &mut self.transition_rng)
+        else {
+            return;
+        };
+        if !self.shown_is_current() {
+            return;
+        }
+        let (Some(shown), Some(layout)) = (&self.shown, self.layout()) else {
+            return;
+        };
+        let anim = if self.is_comic() {
+            None
+        } else {
+            self.anim_texture.clone()
+        };
+        let pages = layout
+            .pages
+            .iter()
+            .filter_map(|p| {
+                let page = p.decoded?;
+                Some((p.rect, self.texture_for_page(shown, page).cloned()))
+            })
+            .collect();
+        self.last_effect = Some(effect);
+        self.transition = Some(Transition {
+            from: Outgoing {
+                pages,
+                anim,
+                offset: self.offset,
+            },
+            effect,
+            direction,
+            duration: Duration::from_millis(
+                iv_core::settings::SlideShowSettings::clamp_transition_ms(s.transition_ms) as u64,
+            ),
+            started: None,
+        });
+    }
+
+    /// 다음 이미지가 올라왔으면 전환을 시작하고, 끝난 전환은 정리한다. 진행 중이면 다시 그리기를 요청한다.
+    pub fn advance_transition(&mut self, now: Instant) {
+        let current = self.shown_is_current();
+        let Some(t) = &mut self.transition else {
+            return;
+        };
+        if t.started.is_none() {
+            if !current {
+                return;
+            }
+            t.started = Some(now);
+        }
+        if t.progress(now) >= 1.0 {
+            self.transition = None;
+        } else {
+            self.ctx.request_repaint();
+        }
+    }
+
     fn tick_slideshow(&mut self, now: Instant) {
         if !self.slideshow_playing {
             return;
@@ -1771,6 +1859,7 @@ impl Viewer {
             Some(index) => {
                 self.last_direction = 1;
                 self.restart_slideshow_timer();
+                self.begin_transition(1.0);
                 self.go_to(index, false);
             }
             None => {
@@ -2043,6 +2132,7 @@ impl Viewer {
             self.renderer.clear_cache();
             self.requested = None;
             self.shown = None;
+            self.transition = None;
         }
         if old.limits != new.limits {
             let max = max_pixels(&new);

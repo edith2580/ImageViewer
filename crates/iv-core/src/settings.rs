@@ -72,6 +72,8 @@ impl ViewerSettings {
         self.window.height = clamp_f64(self.window.height, 240.0, 20000.0);
         self.slideshow.interval_seconds =
             SlideShowSettings::clamp_interval(self.slideshow.interval_seconds);
+        self.slideshow.transition_ms =
+            SlideShowSettings::clamp_transition_ms(self.slideshow.transition_ms);
         self.thumbnail.size = self.thumbnail.size.clamp(48, 256);
         self.filter.smooth_sigma = clamp_f64(self.filter.smooth_sigma, 0.1, 3.0);
         self.filter.sharpen_sigma = clamp_f64(self.filter.sharpen_sigma, 0.1, 5.0);
@@ -183,6 +185,10 @@ pub struct SlideShowSettings {
     pub mode: SlideShowMode,
     /// 마지막 이미지 이후 처음으로 돌아가 계속 재생할지 여부.
     pub repeat: bool,
+    /// 다음 이미지로 넘어갈 때의 전환 효과 (v2.0 에서 추가, v1.x 는 이 항목을 무시한다).
+    pub transition: SlideTransition,
+    /// 전환 효과에 걸리는 시간 (밀리초).
+    pub transition_ms: i32,
 }
 
 impl SlideShowSettings {
@@ -190,8 +196,16 @@ impl SlideShowSettings {
     pub const MAX_INTERVAL_SECONDS: i32 = 90;
     pub const DEFAULT_INTERVAL_SECONDS: i32 = 5;
 
+    pub const MIN_TRANSITION_MS: i32 = 200;
+    pub const MAX_TRANSITION_MS: i32 = 2000;
+    pub const DEFAULT_TRANSITION_MS: i32 = 600;
+
     pub fn clamp_interval(seconds: i32) -> i32 {
         seconds.clamp(Self::MIN_INTERVAL_SECONDS, Self::MAX_INTERVAL_SECONDS)
+    }
+
+    pub fn clamp_transition_ms(ms: i32) -> i32 {
+        ms.clamp(Self::MIN_TRANSITION_MS, Self::MAX_TRANSITION_MS)
     }
 }
 
@@ -201,6 +215,8 @@ impl Default for SlideShowSettings {
             interval_seconds: Self::DEFAULT_INTERVAL_SECONDS,
             mode: SlideShowMode::Sequential,
             repeat: true,
+            transition: SlideTransition::Fade,
+            transition_ms: Self::DEFAULT_TRANSITION_MS,
         }
     }
 }
@@ -529,6 +545,35 @@ mod tests {
         assert_eq!(r.display.mode, DisplayMode::FitWidth);
         assert_eq!(r.display.background, ViewerBackground::Black);
         assert!(!r.thumbnail.show_scroll_bar);
+    }
+
+    /// 전환 효과 항목이 없는 v1.x 설정은 기본값(크로스페이드 · 0.6초)으로, 있으면 그 값으로 읽고 시간은 범위 안으로 맞춘다.
+    #[test]
+    fn slideshow_transition_defaults_and_clamps() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            &dir,
+            r#"{ "slideshow": { "intervalSeconds": 5, "mode": "Sequential", "repeat": true } }"#,
+        );
+        let mut s = store(&dir);
+        let r = s.load().clone();
+        assert_eq!(r.slideshow.transition, SlideTransition::Fade);
+        assert_eq!(
+            r.slideshow.transition_ms,
+            SlideShowSettings::DEFAULT_TRANSITION_MS
+        );
+
+        write(
+            &dir,
+            r#"{ "slideshow": { "transition": "zoomFade", "transitionMs": 99999 } }"#,
+        );
+        let mut s = store(&dir);
+        let r = s.load().clone();
+        assert_eq!(r.slideshow.transition, SlideTransition::ZoomFade);
+        assert_eq!(
+            r.slideshow.transition_ms,
+            SlideShowSettings::MAX_TRANSITION_MS
+        );
     }
 
     /// C# 판(System.Text.Json)이 실제로 저장하는 형식을 읽는다.

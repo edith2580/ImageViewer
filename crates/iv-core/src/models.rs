@@ -87,6 +87,23 @@ string_enum! {
 }
 
 string_enum! {
+    /// 슬라이드쇼에서 다음 이미지로 넘어갈 때의 전환 효과. `Random` 은 넘길 때마다 나머지 중 하나를 고른다.
+    pub enum SlideTransition {
+        None = 0,
+        Fade = 1,
+        Push = 2,
+        Wipe = 3,
+        ZoomFade = 4,
+        Split = 5,
+        Blinds = 7,
+        Checkerboard = 8,
+        SoftWipe = 9,
+        Iris = 10,
+        Random = 6,
+    }
+}
+
+string_enum! {
     pub enum MouseWheelAction {
         Zoom = 0,
         Navigate = 1,

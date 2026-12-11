@@ -17,6 +17,7 @@ mod platform;
 mod playback;
 mod texture;
 mod titlebar;
+mod transition;
 mod update;
 mod viewer;
 mod watch;

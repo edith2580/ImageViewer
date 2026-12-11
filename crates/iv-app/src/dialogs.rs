@@ -5,11 +5,12 @@ use egui::{
     Align, Color32, Context, CornerRadius, Event, Frame, Id, Key, Layout, Margin, Modal, Rect,
     RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
-use iv_core::settings::ViewerSettings;
-use iv_core::{MouseWheelAction, ViewerBackground, file_size, natural_sort};
+use iv_core::settings::{SlideShowSettings, ViewerSettings};
+use iv_core::{MouseWheelAction, SlideTransition, ViewerBackground, file_size, natural_sort};
 
 use crate::info;
 use crate::keyboard::{self, Mods};
+use crate::transition::transition_name;
 use crate::update::{UpdateCommand, Updater};
 use crate::viewer::{Thumb, Viewer};
 use crate::wheel;
@@ -283,6 +284,34 @@ fn settings(ctx: &Context, dialog: &mut SettingsDialog, v: &Viewer) -> Outcome {
                         &mut draft.slideshow.repeat,
                         "슬라이드쇼가 끝나면 처음부터 반복",
                     );
+                    egui::Grid::new("settings_slideshow")
+                        .num_columns(2)
+                        .show(ui, |ui| {
+                            ui.label("전환 효과");
+                            egui::ComboBox::from_id_salt("slide_transition")
+                                .selected_text(transition_name(draft.slideshow.transition))
+                                .show_ui(ui, |ui| {
+                                    for t in SlideTransition::ALL {
+                                        ui.selectable_value(
+                                            &mut draft.slideshow.transition,
+                                            *t,
+                                            transition_name(*t),
+                                        );
+                                    }
+                                });
+                            ui.end_row();
+                            ui.label("전환 시간");
+                            ui.add(
+                                egui::Slider::new(
+                                    &mut draft.slideshow.transition_ms,
+                                    SlideShowSettings::MIN_TRANSITION_MS
+                                        ..=SlideShowSettings::MAX_TRANSITION_MS,
+                                )
+                                .step_by(100.0)
+                                .suffix(" ms"),
+                            );
+                            ui.end_row();
+                        });
 
                     section(ui, "썸네일");
                     ui.checkbox(&mut draft.thumbnail.visible, "하단 썸네일 목록 표시");

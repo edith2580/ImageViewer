@@ -1,7 +1,7 @@
 ﻿; ImageViewer 설치 프로그램 (NSIS 3, Unicode)
 ;
 ; 빌드: packaging\windows\build.ps1  (cargo build 뒤 자동으로 makensis 실행)
-;   또는 makensis /INPUTCHARSET UTF8 /DVERSION=2.0.0 /DPUBLISH_DIR=<ImageViewer.exe 가 있는 폴더> /DOUT_DIR=<출력 폴더> ImageViewer.nsi
+;   또는 makensis /INPUTCHARSET UTF8 /DVERSION=2.1.0 /DPUBLISH_DIR=<ImageViewer.exe 가 있는 폴더> /DOUT_DIR=<출력 폴더> ImageViewer.nsi
 ;
 ; v1.x(C# 판) 설치 프로그램과 설치 폴더 · 레지스트리 키 · 인수가 같다 (그 위에 덮어 설치한다).
 ; 그래서 두 판은 서로의 설치본을 덮어 설치(업데이트)할 수 있다.
@@ -25,7 +25,7 @@ Unicode true
 ManifestDPIAware true
 
 !ifndef VERSION
-  !define VERSION "2.0.0"
+  !define VERSION "2.1.0"
 !endif
 !ifndef PUBLISH_DIR
   !define PUBLISH_DIR "..\..\artifacts\publish\win-x64"

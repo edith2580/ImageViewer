@@ -14,7 +14,7 @@ use iv_core::settings::SettingsStore;
 use iv_core::transform::ImageTransform;
 use iv_core::{
     ColorManagementMode, ComicReadingDirection, DisplayMode, ImageFilter, MouseWheelAction,
-    SlideShowMode, ViewerBackground,
+    SlideShowMode, SlideTransition, ViewerBackground,
 };
 use iv_shell::ShellIntegration;
 
@@ -26,6 +26,7 @@ use crate::menu::{self, MenuKeys};
 use crate::message_box::{MessageAction, MessageBox};
 use crate::platform;
 use crate::titlebar;
+use crate::transition::{self, Layer, Paint};
 use crate::update::{UpdateCommand, Updater};
 use crate::viewer::{PendingConfirm, Thumb, Viewer};
 use crate::wheel::{self, WheelStepFilter};
@@ -561,25 +562,32 @@ impl App {
         let painter = ui.painter_at(rect);
 
         // 이미지
+        let now = Instant::now();
+        self.v.advance_transition(now);
         if self.v.shown_is_current()
             && let Some(layout) = self.v.layout()
         {
             self.v.update_position(layout.size);
             let origin = snap(rect.min + self.v.offset, self.v.ppp);
-            let shown = self.v.shown.as_ref().expect("shown");
-            for page in &layout.pages {
-                let page_rect = page.rect.translate(origin.to_vec2());
-                let Some(decoded) = page.decoded else {
-                    continue;
-                };
-                if !self.v.is_comic()
-                    && let Some(anim) = &self.v.anim_texture
-                {
-                    painter.image(anim.id(), page_rect, unit_uv(), Color32::WHITE);
-                } else if let Some(texture) = self.v.texture_for_page(shown, decoded) {
-                    texture.paint(&painter, page_rect, Color32::WHITE);
+            match self.v.transition.as_ref().filter(|t| t.started.is_some()) {
+                Some(t) => {
+                    let progress = t.progress(now);
+                    for step in transition::layers(t.effect, progress, t.direction, rect) {
+                        match step {
+                            Paint::From(layer) => {
+                                self.paint_outgoing(&painter, rect, &t.from, &layer)
+                            }
+                            Paint::To(layer) => {
+                                self.paint_current(&painter, rect, &layout, origin, &layer)
+                            }
+                        }
+                    }
                 }
+                None => self.paint_current(&painter, rect, &layout, origin, &Layer::plain(rect)),
             }
+        } else if let Some(t) = &self.v.transition {
+            // 전환을 기다리는 동안(다음 이미지를 불러오는 중)에는 이전 이미지를 제자리에 그대로 둔다.
+            self.paint_outgoing(&painter, rect, &t.from, &Layer::plain(rect));
         } else if self.v.show_placeholder() {
             self.paint_placeholder(&painter, rect);
         } else if let Some(shown) = &self.v.shown {
@@ -619,6 +627,57 @@ impl App {
         response.context_menu(|ui| {
             self.context_menu(ui);
         });
+    }
+
+    /// 지금 이미지를 `layer` 대로(옮기고 · 키우고 · 비치게 · 일부만) 그린다.
+    fn paint_current(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        layout: &crate::viewer::ViewLayout,
+        origin: Pos2,
+        layer: &Layer,
+    ) {
+        let Some(shown) = self.v.shown.as_ref() else {
+            return;
+        };
+        let painter = painter.with_clip_rect(layer.clip.intersect(rect));
+        let tint = Color32::WHITE.gamma_multiply(layer.alpha);
+        for page in &layout.pages {
+            let Some(decoded) = page.decoded else {
+                continue;
+            };
+            let page_rect =
+                transition::place(page.rect.translate(origin.to_vec2()), layer, rect.center());
+            let anim = self.v.anim_texture.as_ref().filter(|_| !self.v.is_comic());
+            let texture = self.v.texture_for_page(shown, decoded);
+            paint_page(&painter, anim, texture, page_rect, tint, layer);
+        }
+    }
+
+    /// 전환 효과에서 넘어가기 전 이미지를 `layer` 대로 그린다.
+    fn paint_outgoing(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        from: &transition::Outgoing,
+        layer: &Layer,
+    ) {
+        let painter = painter.with_clip_rect(layer.clip.intersect(rect));
+        let tint = Color32::WHITE.gamma_multiply(layer.alpha);
+        let origin = snap(rect.min + from.offset, self.v.ppp);
+        for (page_rect, texture) in &from.pages {
+            let page_rect =
+                transition::place(page_rect.translate(origin.to_vec2()), layer, rect.center());
+            paint_page(
+                &painter,
+                from.anim.as_ref(),
+                texture.as_ref(),
+                page_rect,
+                tint,
+                layer,
+            );
+        }
     }
 
     fn paint_placeholder(&self, painter: &egui::Painter, rect: Rect) {
@@ -1046,6 +1105,56 @@ impl App {
         if k.check(ui, &mut repeat, "끝나면 처음부터 반복", 'L', "") {
             self.v.set_slideshow_repeat(repeat);
         }
+        ui.separator();
+        let text = k.submenu(ui, "전환 효과", 'T');
+        ui.menu_button(text, |ui| {
+            menu::body(ui, MENU_WIDTH);
+            for (t, access) in [
+                (SlideTransition::None, 'N'),
+                (SlideTransition::Fade, 'F'),
+                (SlideTransition::Push, 'P'),
+                (SlideTransition::Wipe, 'W'),
+                (SlideTransition::ZoomFade, 'Z'),
+                (SlideTransition::Split, 'S'),
+                (SlideTransition::Blinds, 'B'),
+                (SlideTransition::Checkerboard, 'C'),
+                (SlideTransition::SoftWipe, 'O'),
+                (SlideTransition::Iris, 'I'),
+                (SlideTransition::Random, 'R'),
+            ] {
+                if self.menu_keys.radio(
+                    ui,
+                    s.transition == t,
+                    transition::transition_name(t),
+                    access,
+                ) {
+                    self.v.set_slideshow_transition(t);
+                }
+            }
+            ui.separator();
+            let mut seconds = s.transition_ms as f32 / 1000.0;
+            let label = self.menu_keys.label("시간", 'D');
+            let focus = self.menu_keys.focus_key(ui, 'D');
+            let slider = ui
+                .horizontal(|ui| {
+                    menu::indent(ui);
+                    ui.label(label);
+                    ui.add(
+                        egui::Slider::new(&mut seconds, 0.2..=2.0)
+                            .step_by(0.1)
+                            .fixed_decimals(1)
+                            .suffix("초"),
+                    )
+                })
+                .inner;
+            if focus {
+                slider.request_focus();
+            }
+            if slider.changed() {
+                self.v
+                    .set_slideshow_transition_ms((seconds * 1000.0).round() as i32);
+            }
+        });
     }
 
     fn settings_menu(&mut self, ui: &mut Ui) {
@@ -2010,6 +2119,28 @@ fn bubble_frame() -> Frame {
         .stroke(Stroke::new(1.0, Color32::from_white_alpha(0x30)))
         .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::symmetric(12, 8))
+}
+
+/// 한 페이지를 그린다: 애니메이션이면 지금 프레임을, 아니면 타일 텍스처를. 층에 고리가 있으면 그 안쪽만.
+fn paint_page(
+    painter: &egui::Painter,
+    anim: Option<&TextureHandle>,
+    texture: Option<&crate::texture::TiledTexture>,
+    rect: Rect,
+    tint: Color32,
+    layer: &Layer,
+) {
+    match (anim, texture, layer.ring) {
+        (Some(anim), _, None) => {
+            painter.image(anim.id(), rect, unit_uv(), tint);
+        }
+        (Some(anim), _, Some(ring)) => {
+            crate::texture::paint_in_ring(painter, anim.id(), rect, unit_uv(), tint, ring);
+        }
+        (None, Some(texture), None) => texture.paint(painter, rect, tint),
+        (None, Some(texture), Some(ring)) => texture.paint_ring(painter, rect, tint, ring),
+        (None, None, _) => {}
+    }
 }
 
 fn unit_uv() -> Rect {

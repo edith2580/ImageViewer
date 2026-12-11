@@ -1,7 +1,8 @@
 //! RGBA 이미지를 GPU 텍스처로 올린다. GPU 의 최대 텍스처 크기를 넘는 큰 이미지는 타일로 나눈다.
 //! 픽셀 변환(`ColorImage` 만들기)은 작업 스레드에서 미리 해 두고, UI 스레드는 올리기만 한다.
 
-use egui::{Color32, ColorImage, Context, Rect, TextureHandle, TextureOptions, pos2};
+use crate::transition::Ring;
+use egui::{Color32, ColorImage, Context, Pos2, Rect, TextureHandle, TextureOptions, pos2};
 use iv_decode::RgbaImage;
 
 /// 타일 한 변의 최대 크기. 대부분의 GPU 가 지원하는 크기로 잡는다.
@@ -76,6 +77,7 @@ fn tile(image: &RgbaImage, x: u32, y: u32, w: u32, h: u32) -> ColorImage {
     ColorImage::new([w as usize, h as usize], pixels)
 }
 
+#[derive(Clone)]
 struct Tile {
     x: u32,
     y: u32,
@@ -84,7 +86,8 @@ struct Tile {
     handle: TextureHandle,
 }
 
-/// GPU 에 올린 이미지. 놓으면 텍스처도 해제된다.
+/// GPU 에 올린 이미지. 놓으면 텍스처도 해제된다 (복제본은 같은 텍스처를 함께 쓴다).
+#[derive(Clone)]
 pub struct TiledTexture {
     pub width: u32,
     pub height: u32,
@@ -109,6 +112,76 @@ impl TiledTexture {
             painter.image(t.handle.id(), Rect::from_min_max(min, max), uv, tint);
         }
     }
+
+    /// `paint` 와 같되, 고리 `ring` 안쪽만 그린다.
+    pub fn paint_ring(&self, painter: &egui::Painter, rect: Rect, tint: Color32, ring: Ring) {
+        if self.width == 0 || self.height == 0 {
+            return;
+        }
+        let sx = rect.width() / self.width as f32;
+        let sy = rect.height() / self.height as f32;
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        for t in &self.tiles {
+            let min = pos2(rect.min.x + t.x as f32 * sx, rect.min.y + t.y as f32 * sy);
+            let max = pos2(
+                rect.min.x + (t.x + t.w) as f32 * sx,
+                rect.min.y + (t.y + t.h) as f32 * sy,
+            );
+            paint_in_ring(
+                painter,
+                t.handle.id(),
+                Rect::from_min_max(min, max),
+                uv,
+                tint,
+                ring,
+            );
+        }
+    }
+}
+
+/// 텍스처의 `uv` 부분을 `rect` 에 그리되, 고리(안쪽 원 ~ 바깥 원 사이) 안만 그린다.
+/// 고리를 잘게 나눈 사다리꼴(삼각형 두 개) 메시에 텍스처 좌표를 붙이고, `rect` 바깥은 잘라 낸다.
+pub fn paint_in_ring(
+    painter: &egui::Painter,
+    texture: egui::TextureId,
+    rect: Rect,
+    uv: Rect,
+    tint: Color32,
+    ring: Ring,
+) {
+    const SEGMENTS: u32 = 128;
+    let inner = ring.inner.max(0.0);
+    if ring.outer <= inner || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let to_uv = |p: Pos2| {
+        pos2(
+            uv.min.x + (p.x - rect.min.x) / rect.width() * uv.width(),
+            uv.min.y + (p.y - rect.min.y) / rect.height() * uv.height(),
+        )
+    };
+    let vertex = |pos: Pos2| egui::epaint::Vertex {
+        pos,
+        uv: to_uv(pos),
+        color: tint,
+    };
+    let mut mesh = egui::Mesh::with_texture(texture);
+    for i in 0..=SEGMENTS {
+        let angle = i as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
+        let d = egui::vec2(angle.cos(), angle.sin());
+        mesh.vertices.push(vertex(ring.center + d * inner));
+        mesh.vertices.push(vertex(ring.center + d * ring.outer));
+    }
+    for i in 0..SEGMENTS {
+        let (a, b, c, d) = (2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3);
+        mesh.add_triangle(a, b, d);
+        if inner > 0.0 {
+            mesh.add_triangle(a, d, c);
+        }
+    }
+    painter
+        .with_clip_rect(painter.clip_rect().intersect(rect))
+        .add(egui::Shape::mesh(mesh));
 }
 
 /// 배율에 맞는 텍스처 필터. 축소는 밉맵으로 부드럽게, 크게 확대하면 픽셀이 보이도록 한다.
