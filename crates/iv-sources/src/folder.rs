@@ -1,6 +1,7 @@
 //! 일반 폴더의 이미지 파일 (하위 폴더 제외) (C# `FolderImageSource`).
 //! 폴더 감시는 iv-app 이 `notify` 로 한다 (`watch.rs`).
 
+use iv_core::t;
 use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -52,14 +53,14 @@ impl ImageSource for FolderSource {
 
     fn list_images(&self, cancel: &CancelToken) -> Result<Vec<ImageInfo>> {
         if !self.folder.is_dir() {
-            return Err(SourceError::user("폴더를 찾을 수 없습니다."));
+            return Err(SourceError::user(t!("error.folder_not_found")));
         }
 
         let entries = fs::read_dir(&self.folder).map_err(|e| match e.kind() {
             ErrorKind::PermissionDenied => {
-                SourceError::user_with("폴더에 접근할 권한이 없습니다.", e)
+                SourceError::user_with(t!("error.folder_access_denied"), e)
             }
-            _ => SourceError::user_with("폴더를 읽는 중 오류가 발생했습니다.", e),
+            _ => SourceError::user_with(t!("error.folder_read"), e),
         })?;
 
         let mut list = Vec::new();
@@ -91,11 +92,11 @@ impl ImageSource for FolderSource {
         File::open(&image.full_path)
             .map(ImageData::File)
             .map_err(|e| match e.kind() {
-                ErrorKind::NotFound => SourceError::user_with("파일을 찾을 수 없습니다.", e),
+                ErrorKind::NotFound => SourceError::user_with(t!("error.file_not_found"), e),
                 ErrorKind::PermissionDenied => {
-                    SourceError::user_with("파일에 접근할 권한이 없습니다.", e)
+                    SourceError::user_with(t!("error.file_access_denied"), e)
                 }
-                _ => SourceError::user_with("파일을 열 수 없습니다.", e),
+                _ => SourceError::user_with(t!("error.file_open"), e),
             })
     }
 }

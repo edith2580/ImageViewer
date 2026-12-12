@@ -4,6 +4,7 @@
 //! 이름이 올바른 UTF-8 이면 그대로 쓰고(표시 없이 UTF-8 로 만든 ZIP 포함), 아니면 시스템 OEM 인코딩으로 읽는다.
 //! OEM 인코딩을 알 수 없으면 ZIP 표준(CP437)으로 읽는다.
 
+use iv_core::t;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
@@ -16,8 +17,8 @@ use zip::ZipArchive;
 use zip::result::ZipError;
 
 use super::{
-    Backend, MSG_ENTRY_CORRUPT, MSG_ENTRY_ENCRYPTED, MSG_ENTRY_NOT_FOUND, MSG_OPEN_FAILED,
-    RawEntry, ReadContext, normalize_key, read_all,
+    Backend, RawEntry, ReadContext, msg_entry_corrupt, msg_entry_encrypted, msg_entry_not_found,
+    msg_open_failed, normalize_key, read_all,
 };
 use crate::{Result, SourceError};
 use iv_core::CancelToken;
@@ -29,9 +30,9 @@ pub(crate) struct ZipBackend {
 
 impl ZipBackend {
     pub fn open(path: &Path) -> Result<Self> {
-        let file = File::open(path).map_err(|e| SourceError::user_with(MSG_OPEN_FAILED, e))?;
+        let file = File::open(path).map_err(|e| SourceError::user_with(msg_open_failed(), e))?;
         let archive = ZipArchive::new(BufReader::new(file))
-            .map_err(|e| SourceError::user_with(MSG_OPEN_FAILED, e))?;
+            .map_err(|e| SourceError::user_with(msg_open_failed(), e))?;
         Ok(Self {
             archive,
             index_of: HashMap::new(),
@@ -53,7 +54,7 @@ impl Backend for ZipBackend {
                 return Err(SourceError::Cancelled);
             }
             let file = self.archive.by_index_raw(i).map_err(|e| {
-                SourceError::user_with("압축 파일이 손상되었거나 지원하지 않는 형식입니다.", e)
+                SourceError::user_with(t!("error.archive_damaged_or_unsupported"), e)
             })?;
             if file.is_dir() {
                 continue;
@@ -78,7 +79,7 @@ impl Backend for ZipBackend {
                 key,
                 size: file.size(),
                 modified,
-                unsupported: file.encrypted().then_some(MSG_ENTRY_ENCRYPTED),
+                unsupported: file.encrypted().then_some(msg_entry_encrypted()),
             });
         }
         Ok(list)
@@ -88,12 +89,12 @@ impl Backend for ZipBackend {
         let index = *self
             .index_of
             .get(key)
-            .ok_or_else(|| SourceError::user(MSG_ENTRY_NOT_FOUND))?;
+            .ok_or_else(|| SourceError::user(msg_entry_not_found()))?;
         let mut file = self.archive.by_index(index).map_err(|e| match e {
             ZipError::UnsupportedArchive(msg) if msg.to_ascii_lowercase().contains("password") => {
-                SourceError::user(MSG_ENTRY_ENCRYPTED)
+                SourceError::user(msg_entry_encrypted())
             }
-            other => SourceError::user_with(MSG_ENTRY_CORRUPT, other),
+            other => SourceError::user_with(msg_entry_corrupt(), other),
         })?;
         let size = file.size();
         let cancel = ctx.cancel.clone();

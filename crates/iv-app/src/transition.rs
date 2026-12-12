@@ -4,6 +4,7 @@
 //! 정해진 시간 동안 두 이미지를 효과에 맞춰 함께 그린다. 그리는 방법은 [`layers`] 가 정한다:
 //! 각 이미지를 어디로 옮기고(offset) · 얼마나 키우고(scale) · 얼마나 비치게(alpha) · 어느 영역만(clip) 그릴지.
 
+use iv_core::t;
 use std::time::{Duration, Instant};
 
 use egui::{Pos2, Rect, TextureHandle, Vec2, pos2, vec2};
@@ -52,17 +53,17 @@ impl Effect {
 /// 메뉴 · 설정 창에 쓰는 이름.
 pub fn transition_name(t: SlideTransition) -> &'static str {
     match t {
-        SlideTransition::None => "없음",
-        SlideTransition::Fade => "크로스페이드",
-        SlideTransition::Push => "밀어내기",
-        SlideTransition::Wipe => "와이프",
-        SlideTransition::ZoomFade => "줌 페이드",
-        SlideTransition::Split => "가운데서 열기",
-        SlideTransition::Blinds => "블라인드",
-        SlideTransition::Checkerboard => "바둑판",
-        SlideTransition::SoftWipe => "부드러운 와이프",
-        SlideTransition::Iris => "원형 아이리스",
-        SlideTransition::Random => "랜덤",
+        SlideTransition::None => t!("common.none"),
+        SlideTransition::Fade => t!("transition.fade"),
+        SlideTransition::Push => t!("transition.push"),
+        SlideTransition::Wipe => t!("transition.wipe"),
+        SlideTransition::ZoomFade => t!("transition.zoom_fade"),
+        SlideTransition::Split => t!("transition.split"),
+        SlideTransition::Blinds => t!("transition.blinds"),
+        SlideTransition::Checkerboard => t!("transition.checkerboard"),
+        SlideTransition::SoftWipe => t!("transition.soft_wipe"),
+        SlideTransition::Iris => t!("transition.iris"),
+        SlideTransition::Random => t!("transition.random"),
     }
 }
 

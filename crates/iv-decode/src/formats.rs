@@ -1,6 +1,7 @@
 //! 형식별 디코더 → 공통 [`Raster`] (8bit RGBA + 색 프로필 + 메타 정보 원본).
 //! 디코더 안의 패닉(손상된 파일에 대한 일부 크레이트의 반응)은 [`decode_kind`] 가 받아 "손상됨"으로 바꾼다.
 
+use iv_core::t;
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -23,7 +24,7 @@ use iv_color::{ColorOutcome, OutputColorProfile};
 use crate::detect::Kind;
 use crate::jpeg::{self, MozPixels};
 use crate::metadata::MetaSources;
-use crate::{DecodeError, MSG_CORRUPT, MSG_NO_CODEC, Result, describe_image_error};
+use crate::{DecodeError, Result, describe_image_error, msg_corrupt, msg_no_codec};
 
 /// 디코딩한 픽셀과 그에 딸린 정보.
 pub(crate) struct Raster {
@@ -121,7 +122,7 @@ fn decode_generic(
 ) -> Result<Raster> {
     let (w, h) = decoder.dimensions();
     if w == 0 || h == 0 {
-        return Err(DecodeError::failed("이미지 크기 정보를 읽을 수 없습니다."));
+        return Err(DecodeError::failed(t!("error.no_image_size")));
     }
     (req.check)(w, h)?;
     let icc = decoder.icc_profile().ok().flatten();
@@ -267,7 +268,7 @@ fn decode_jpeg(req: &Request<'_>) -> Result<Raster> {
     let mut decoder = JpegDecoder::new(Cursor::new(req.data)).map_err(img_err)?;
     let (w, h) = decoder.dimensions();
     if w == 0 || h == 0 {
-        return Err(DecodeError::failed("이미지 크기 정보를 읽을 수 없습니다."));
+        return Err(DecodeError::failed(t!("error.no_image_size")));
     }
     (req.check)(w, h)?;
     let icc = decoder.icc_profile().ok().flatten();
@@ -288,14 +289,14 @@ fn decode_jpeg(req: &Request<'_>) -> Result<Raster> {
         match decoded.pixels {
             MozPixels::Rgba(pixels) => Raster::new(
                 RgbaImage::from_raw(decoded.width, decoded.height, pixels)
-                    .ok_or_else(|| DecodeError::failed(MSG_CORRUPT))?,
+                    .ok_or_else(|| DecodeError::failed(msg_corrupt()))?,
             ),
             MozPixels::Cmyk(pixels) => {
                 let (rgba, outcome) =
                     iv_color::cmyk_to_rgba8(&pixels, icc.as_deref(), markers.adobe, req.output);
                 let mut r = Raster::new(
                     RgbaImage::from_raw(decoded.width, decoded.height, rgba)
-                        .ok_or_else(|| DecodeError::failed(MSG_CORRUPT))?,
+                        .ok_or_else(|| DecodeError::failed(msg_corrupt()))?,
                 );
                 r.color_done = Some(outcome);
                 r
@@ -338,7 +339,8 @@ fn decode_tiff(req: &Request<'_>) -> Result<Raster> {
             let (rgba, outcome) =
                 iv_color::cmyk_to_rgba8(&cmyk, page.icc.as_deref(), false, req.output);
             let mut r = Raster::new(
-                RgbaImage::from_raw(w, h, rgba).ok_or_else(|| DecodeError::failed(MSG_CORRUPT))?,
+                RgbaImage::from_raw(w, h, rgba)
+                    .ok_or_else(|| DecodeError::failed(msg_corrupt()))?,
             );
             r.color_done = Some(outcome);
             r
@@ -364,26 +366,26 @@ fn decode_cur(req: &Request<'_>) -> Result<Raster> {
 fn decode_psd(req: &Request<'_>) -> Result<Raster> {
     let data = req.data;
     if data.len() < 26 {
-        return Err(DecodeError::failed(MSG_CORRUPT));
+        return Err(DecodeError::failed(msg_corrupt()));
     }
     let height = u32::from_be_bytes([data[14], data[15], data[16], data[17]]);
     let width = u32::from_be_bytes([data[18], data[19], data[20], data[21]]);
     (req.check)(width, height)?;
-    let psd = psd::Psd::from_bytes(data).map_err(|_| DecodeError::failed(MSG_CORRUPT))?;
+    let psd = psd::Psd::from_bytes(data).map_err(|_| DecodeError::failed(msg_corrupt()))?;
     let image = RgbaImage::from_raw(psd.width(), psd.height(), psd.rgba())
-        .ok_or_else(|| DecodeError::failed(MSG_CORRUPT))?;
+        .ok_or_else(|| DecodeError::failed(msg_corrupt()))?;
     Ok(Raster::new(image))
 }
 
 fn decode_heif(req: &Request<'_>) -> Result<Raster> {
-    let info = heic_decoder::probe(req.data).map_err(|_| DecodeError::failed(MSG_CORRUPT))?;
+    let info = heic_decoder::probe(req.data).map_err(|_| DecodeError::failed(msg_corrupt()))?;
     (req.check)(info.width as u32, info.height as u32)?;
-    let decoded = heic_decoder::decode(req.data).map_err(|_| DecodeError::failed(MSG_CORRUPT))?;
+    let decoded = heic_decoder::decode(req.data).map_err(|_| DecodeError::failed(msg_corrupt()))?;
     let rgba = decoded
         .to_rgba8()
-        .map_err(|_| DecodeError::failed(MSG_NO_CODEC))?;
+        .map_err(|_| DecodeError::failed(msg_no_codec()))?;
     let image = RgbaImage::from_raw(rgba.width as u32, rgba.height as u32, rgba.data)
-        .ok_or_else(|| DecodeError::failed(MSG_CORRUPT))?;
+        .ok_or_else(|| DecodeError::failed(msg_corrupt()))?;
     let mut raster = Raster::new(image);
     raster.icc = decoded.metadata.icc_profile;
     raster.exif = decoded.metadata.exif;
@@ -395,11 +397,11 @@ fn decode_heif(req: &Request<'_>) -> Result<Raster> {
 
 fn decode_avif(req: &Request<'_>) -> Result<Raster> {
     use avif_decode::Image;
-    let decoder =
-        avif_decode::Decoder::from_avif(req.data).map_err(|_| DecodeError::failed(MSG_CORRUPT))?;
+    let decoder = avif_decode::Decoder::from_avif(req.data)
+        .map_err(|_| DecodeError::failed(msg_corrupt()))?;
     let image = decoder
         .to_image()
-        .map_err(|_| DecodeError::failed(MSG_CORRUPT))?;
+        .map_err(|_| DecodeError::failed(msg_corrupt()))?;
     let (w, h, gray, rgba): (usize, usize, bool, Vec<u8>) = match image {
         Image::Rgb8(img) => (
             img.width(),
@@ -458,7 +460,7 @@ fn decode_avif(req: &Request<'_>) -> Result<Raster> {
     };
     (req.check)(w as u32, h as u32)?;
     let image = RgbaImage::from_raw(w as u32, h as u32, rgba)
-        .ok_or_else(|| DecodeError::failed(MSG_CORRUPT))?;
+        .ok_or_else(|| DecodeError::failed(msg_corrupt()))?;
     let mut raster = Raster::new(image);
     raster.gray = gray;
     raster.use_exif_orientation = false;
@@ -484,7 +486,7 @@ fn decode_raw(req: &Request<'_>) -> Result<Raster> {
     use rawler::imgop::develop::RawDevelop;
     use rawler::rawsource::RawSource;
 
-    let fail = |_| DecodeError::failed(MSG_NO_CODEC);
+    let fail = |_| DecodeError::failed(msg_no_codec());
     let source = RawSource::new_from_slice(req.data);
     let decoder = rawler::get_decoder(&source).map_err(fail)?;
     let params = RawDecodeParams::default();
@@ -511,7 +513,7 @@ fn decode_raw(req: &Request<'_>) -> Result<Raster> {
                 .develop_intermediate(&raw)
                 .map_err(fail)?
                 .to_dynamic_image()
-                .ok_or_else(|| DecodeError::failed(MSG_CORRUPT))?;
+                .ok_or_else(|| DecodeError::failed(msg_corrupt()))?;
             developed.into_rgba8()
         }
     };
@@ -565,7 +567,7 @@ fn decode_inner(kind: Kind, req: &Request<'_>) -> Result<Raster> {
         Kind::Jp2 => {
             let settings = hayro_jpeg2000::DecodeSettings::default();
             let image = hayro_jpeg2000::Image::new(req.data, &settings)
-                .map_err(|_| DecodeError::failed(MSG_CORRUPT))?;
+                .map_err(|_| DecodeError::failed(msg_corrupt()))?;
             decode_generic(image, req, false)
         }
         Kind::Psd => decode_psd(req),
@@ -584,6 +586,6 @@ fn decode_inner(kind: Kind, req: &Request<'_>) -> Result<Raster> {
 pub(crate) fn decode_kind(kind: Kind, req: &Request<'_>) -> Result<Raster> {
     match catch_unwind(AssertUnwindSafe(|| decode_inner(kind, req))) {
         Ok(result) => result,
-        Err(_) => Err(DecodeError::failed(MSG_CORRUPT)),
+        Err(_) => Err(DecodeError::failed(msg_corrupt())),
     }
 }

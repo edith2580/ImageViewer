@@ -20,6 +20,7 @@ mod thumbnail;
 mod tiff_pages;
 mod work;
 
+use iv_core::{t, tf};
 use std::fmt;
 
 pub use animation::{AnimationSource, normalize_delays};
@@ -52,7 +53,7 @@ impl DecodeError {
 
     pub fn message(&self) -> &str {
         match self {
-            DecodeError::Cancelled => "취소되었습니다.",
+            DecodeError::Cancelled => t!("error.cancelled"),
             DecodeError::Failed(m) => m,
         }
     }
@@ -77,21 +78,29 @@ impl From<iv_sources::SourceError> for DecodeError {
 
 pub type Result<T, E = DecodeError> = std::result::Result<T, E>;
 
-pub(crate) const MSG_CORRUPT: &str = "이미지 파일이 손상되었습니다.";
-pub(crate) const MSG_NO_CODEC: &str = "지원하지 않는 이미지 형식이거나 코덱이 없습니다.";
-pub(crate) const MSG_NO_MEMORY: &str = "이미지를 처리하기 위한 메모리가 부족합니다.";
-pub(crate) const MSG_UNDECODABLE: &str = "이미지를 디코딩할 수 없습니다.";
+pub(crate) fn msg_corrupt() -> &'static str {
+    t!("error.corrupt")
+}
+pub(crate) fn msg_no_codec() -> &'static str {
+    t!("error.no_codec")
+}
+pub(crate) fn msg_no_memory() -> &'static str {
+    t!("error.out_of_memory")
+}
+pub(crate) fn msg_undecodable() -> &'static str {
+    t!("error.undecodable")
+}
 
 /// `image` 크레이트 오류를 사용자 메시지로 (C# `DescribeMagickError`).
 pub(crate) fn describe_image_error(e: &image::ImageError) -> DecodeError {
     use image::ImageError as E;
     let message = match e {
-        E::Decoding(_) => MSG_CORRUPT,
-        E::Unsupported(_) => MSG_NO_CODEC,
-        E::Limits(_) => MSG_NO_MEMORY,
-        E::IoError(io) if io.kind() == std::io::ErrorKind::UnexpectedEof => MSG_CORRUPT,
-        E::IoError(io) if io.kind() == std::io::ErrorKind::OutOfMemory => MSG_NO_MEMORY,
-        _ => MSG_UNDECODABLE,
+        E::Decoding(_) => msg_corrupt(),
+        E::Unsupported(_) => msg_no_codec(),
+        E::Limits(_) => msg_no_memory(),
+        E::IoError(io) if io.kind() == std::io::ErrorKind::UnexpectedEof => msg_corrupt(),
+        E::IoError(io) if io.kind() == std::io::ErrorKind::OutOfMemory => msg_no_memory(),
+        _ => msg_undecodable(),
     };
     DecodeError::failed(message)
 }
@@ -112,11 +121,11 @@ pub(crate) fn group_digits(n: u64) -> String {
 /// 디코딩 전 픽셀 수 검사 (C# `EnsureWithinPixelLimit`).
 pub fn ensure_within_pixel_limit(width: u64, height: u64, max_pixels: u64) -> Result<()> {
     if width.saturating_mul(height) > max_pixels {
-        return Err(DecodeError::Failed(format!(
-            "이미지가 너무 큽니다. ({} × {}, 허용 한도 {} MP)",
-            group_digits(width),
-            group_digits(height),
-            group_digits(max_pixels / 1_000_000)
+        return Err(DecodeError::Failed(tf!(
+            "error.image_too_large",
+            width = group_digits(width),
+            height = group_digits(height),
+            limit = group_digits(max_pixels / 1_000_000)
         )));
     }
     Ok(())

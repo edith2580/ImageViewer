@@ -23,6 +23,7 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BINARY" "$APP_DIR/Contents/MacOS/ImageViewer"
 chmod +x "$APP_DIR/Contents/MacOS/ImageViewer"
 cp "$HERE/ImageViewer.icns" "$APP_DIR/Contents/Resources/ImageViewer.icns"
+cp -R "$HERE/../../lang" "$APP_DIR/Contents/Resources/lang"
 # 번들 버전은 숫자만 쓸 수 있다 (1.2.0-beta.1 → 1.2.0).
 sed "s/@VERSION@/${VERSION%%[-+]*}/g" "$HERE/Info.plist.in" > "$APP_DIR/Contents/Info.plist"
 

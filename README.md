@@ -22,6 +22,7 @@
 - 필터: 없음(기본값) / 부드럽게 / 부드럽게 + 선명하게 (화면 표시용 이미지에만 적용). 강도는 설정 > 필터에서 조절하며 화면 픽셀 기준이라 작은 이미지를 확대해 봐도 흐림이 같이 커지지 않는다 (부드럽게 기본 0.5)
 - 슬라이드쇼: 5~90초, 순차 / 랜덤(직전 이미지 연속 방지), 반복 옵션
 - 슬라이드쇼 전환 효과: 없음 · 크로스페이드 · 밀어내기 · 와이프 · 줌 페이드 · 가운데서 열기 · 블라인드 · 바둑판 · 부드러운 와이프 · 원형 아이리스 · 랜덤(직전 효과 연속 방지), 전환 시간 0.2~2초 (슬라이드쇼 메뉴 → 전환 효과, 또는 설정 창)
+- 다국어: 한국어 · 영어 내장, 언어 폴더에 JSON 언어 파일을 넣으면 언어 목록에 추가 (기본값은 시스템 언어, 없으면 영어 · 설정 메뉴 → 언어)
 - 이미지 위에 떠 있는 반투명 하단 바(버블): 축소·배율 초기화·확대 | 이전 · 위치 · 다음 | 슬라이드쇼 · 고정 핀, 썸네일 목록
   - 설정 > 썸네일에서 썸네일 목록 아래 가로 스크롤바를 켤 수 있다 (기본 꺼짐, 켜도 썸네일이 한 줄에 다 들어가면 숨김)
   - 상단 바 · 하단 바 각각 핀(Pin)으로 고정하면 ` 키 · 전체 화면 · 마우스 위치와 관계없이 항상 표시,
@@ -251,6 +252,36 @@ GitHub 저장소(`crates/iv-update/src/lib.rs` 의 `REPOSITORY`, 현재 `edith25
 - 이미지 정보(Tab)에 원본 색 프로필과 화면 출력 색 공간을 표시한다.
 - 회색조 이미지는 변환하지 않는다.
 
+## 다국어 (언어 파일)
+
+화면 문구는 `lang/<코드>.json` 언어 파일에서 읽는다. 한국어(`ko.json`) · 영어(`en.json`)는 실행 파일에도 들어 있다.
+
+- 기본값은 시스템 언어. 시스템 언어의 언어 파일이 없으면 영어 (`pt-BR` 처럼 지역까지 같은 언어를 먼저, 없으면 `pt` 처럼 언어만 같은 것)
+- 설정 메뉴 → 언어(L), 또는 설정 창의 「표시 > 언어」에서 바꾸면 다시 시작하지 않고 바로 적용 (`settings.json` 의 `language`, 비어 있으면 시스템 언어)
+- 언어 파일을 넣는 폴더 (뒤의 것이 우선, 같은 코드의 언어 파일은 뒤의 것이 대신함)
+  - 실행 파일 옆 `lang` (Windows 설치 · 포터블, Linux tar.gz)
+  - macOS: `ImageViewer.app/Contents/Resources/lang`
+  - 사용자 데이터 폴더의 `lang` (`%LOCALAPPDATA%\ImageViewer\lang`, macOS `~/Library/Application Support/ImageViewer/lang`, Linux `~/.local/share/ImageViewer/lang`) — 설치 폴더에 쓸 수 없거나 AppImage 를 쓸 때
+- 언어 파일은 앱을 시작할 때 읽는다 (새로 넣은 파일은 다시 시작하면 목록에 나타남)
+
+언어 파일 형식 (UTF-8):
+
+```json
+{
+  "meta": { "code": "ja", "name": "Japanese (日本語)", "author": "작성자", "appVersion": "2.2.0" },
+  "strings": {
+    "menu.file": "ファイル",
+    "osd.slideshow_started": "スライドショー開始 ({seconds}秒 · {mode})"
+  }
+}
+```
+
+- `meta.code` 는 필수 (언어 코드, 설정에 저장되는 값), `meta.name` 은 언어 목록에 보이는 이름. `author` · `appVersion` 은 목록 항목에 마우스를 올리면 보인다
+- `strings` 의 키 목록은 `lang/en.json` 을 복사해서 번역하면 된다. 중첩 객체(`{"menu": {"file": …}}` = `menu.file`)도 쓸 수 있다
+- `{seconds}` 같은 자리 표시는 그대로 둔다. 빠진 키는 영어로 표시되므로 일부만 번역해도 된다
+- 나눔고딕 · 기본 글꼴에 없는 글자(일본어 · 중국어 · 태국어 등)는 시스템 글꼴에서 찾아 그린다
+- 로그 파일은 언어와 상관없이 한국어로 남는다
+
 ## 설정 파일
 
 `%LOCALAPPDATA%\ImageViewer\settings.json` (macOS · Linux 는 각 OS 의 설정 폴더 아래 `ImageViewer`). 없거나 손상되면 기본값을 쓰고,
@@ -295,7 +326,7 @@ GitHub 저장소(`crates/iv-update/src/lib.rs` 의 `REPOSITORY`, 현재 `edith25
 ## 프로젝트 구조
 
 ```text
-crates/iv-core/       모델 · 설정(settings.json) · 자연 정렬 · 탐색 · 코믹 펼침 · 슬라이드쇼 순서 · 배율 계산 · LRU 캐시 · 로그
+crates/iv-core/       모델 · 설정(settings.json) · 다국어(i18n) · 자연 정렬 · 탐색 · 코믹 펼침 · 슬라이드쇼 순서 · 배율 계산 · LRU 캐시 · 로그
 crates/iv-sources/    폴더 · ZIP · 7z · RAR · TAR 이미지 소스와 압축 항목 캐시
 crates/iv-color/      lcms2 색 변환, 출력 프로필, 모니터 프로필 · HDR 감지
 crates/iv-decode/     형식 판별 · 디코딩 · 애니메이션 · EXIF/메타 정보 · 필터 · 화면용 렌더링 · 썸네일

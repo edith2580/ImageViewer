@@ -18,11 +18,12 @@ use std::io;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_NONE};
 use winreg::{RegKey, RegValue};
 
+use iv_core::t;
+
 use crate::{RegistrationState, archive_extensions, image_extensions};
 
 pub const SOFTWARE: &str = "Software";
 pub const VERB_NAME: &str = "ImageViewer";
-pub const MENU_TEXT: &str = "ImageViewer에서 보기";
 /// 메뉴 단축키. 다른 메뉴 항목과 겹치기 쉬운 영문자 대신 숫자 (Shift 를 누른 왼손으로 누르기 쉬운 3).
 pub const ACCESS_KEY: char = '3';
 pub const APP_NAME: &str = "ImageViewer";
@@ -31,7 +32,7 @@ pub const ARCHIVE_PROG_ID: &str = "ImageViewer.Archive";
 
 /// 레지스트리에 쓰는 메뉴 이름. 탐색기는 "&" 다음 글자를 밑줄 친 단축키로 표시한다.
 pub fn menu_label() -> String {
-    format!("{MENU_TEXT}(&{ACCESS_KEY})")
+    format!("{}(&{ACCESS_KEY})", t!("shell.menu_text"))
 }
 
 fn hkcu() -> RegKey {
@@ -165,12 +166,12 @@ pub fn register_default_app(exe: &str, software: &str) -> io::Result<()> {
     let classes = classes(software);
     write_prog_id(
         &format!(r"{classes}\{IMAGE_PROG_ID}"),
-        "ImageViewer 이미지",
+        t!("shell.image_type"),
         exe,
     )?;
     write_prog_id(
         &format!(r"{classes}\{ARCHIVE_PROG_ID}"),
-        "ImageViewer 이미지 묶음 (압축 파일)",
+        t!("shell.archive_type"),
         exe,
     )?;
     let list = associations();
@@ -186,7 +187,7 @@ pub fn register_default_app(exe: &str, software: &str) -> io::Result<()> {
     }
     let (caps, _) = hkcu().create_subkey(capabilities(software))?;
     caps.set_value("ApplicationName", &APP_NAME)?;
-    caps.set_value("ApplicationDescription", &"폴더 · 압축 파일 이미지 뷰어")?;
+    caps.set_value("ApplicationDescription", &t!("shell.app_description"))?;
     caps.set_value("ApplicationIcon", &format!("\"{exe}\",0"))?;
     let (files, _) = caps.create_subkey("FileAssociations")?;
     for (ext, prog_id) in &list {

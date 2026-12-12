@@ -155,7 +155,7 @@ where
             .name("iv-shared-work".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(start))
-                    .unwrap_or_else(|_| Err(DecodeError::failed(crate::MSG_UNDECODABLE)));
+                    .unwrap_or_else(|_| Err(DecodeError::failed(crate::msg_undecodable())));
                 {
                     let mut running = lock(&map);
                     if running.get(&key).is_some_and(|s| Arc::ptr_eq(s, &worker)) {

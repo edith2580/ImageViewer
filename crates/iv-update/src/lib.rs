@@ -11,6 +11,7 @@
 //!
 //! 다운로드(HTTP)는 [`net`], 받은 업데이트 적용(설치 프로그램 실행 · 포터블 교체)은 [`install`] 에 있다.
 
+use iv_core::{t, tf};
 use std::fmt;
 
 use base64::Engine;
@@ -299,22 +300,24 @@ pub fn plan_package(
 ) -> Result<PendingPackage, UpdateError> {
     let Some(asset) = select_asset(release, kind) else {
         let what = if kind == InstallKind::Installed {
-            "설치 파일"
+            t!("update.asset.installer")
         } else {
-            "포터블 실행 파일"
+            t!("update.asset.portable")
         };
-        return err(format!("이 릴리스({})에는 {what}이 없습니다.", release.tag));
+        return err(tf!(
+            "update.error.missing_asset",
+            tag = release.tag,
+            asset = what
+        ));
     };
     if public_key.is_none() {
-        return err("이 빌드에는 업데이트 서명을 확인할 키가 없어 자동으로 설치할 수 없습니다.");
+        return err(t!("update.error.no_key"));
     }
     let (Some(sums_asset), Some(signature_asset)) = (
         release.find_asset(SUMS_FILE_NAME),
         release.find_asset(SIGNATURE_FILE_NAME),
     ) else {
-        return err(
-            "이 릴리스에는 서명된 파일 확인값(SHA256SUMS.txt.sig)이 없어 안전하게 설치할 수 없습니다.",
-        );
+        return err(t!("update.error.no_signature"));
     };
     Ok(PendingPackage {
         asset: asset.clone(),
@@ -331,20 +334,16 @@ pub fn verify_package(
     public_key: &str,
 ) -> Result<UpdatePackage, UpdateError> {
     if sums.len() > MAX_SMALL_FILE_BYTES || signature.len() > MAX_SMALL_FILE_BYTES {
-        return err("파일 확인값 또는 릴리스 서명이 너무 큽니다.");
+        return err(t!("update.error.signature_too_large"));
     }
     let signature_text = String::from_utf8_lossy(signature);
     if !verify_signature(sums, &signature_text, public_key) {
-        return err(
-            "릴리스 서명이 올바르지 않아 설치하지 않았습니다. 다운로드 페이지에서 직접 받아 주세요.",
-        );
+        return err(t!("update.error.bad_signature"));
     }
 
     let name = &pending.asset.name;
     let Some(sha) = find_in_sums(&String::from_utf8_lossy(sums), name) else {
-        return err(format!(
-            "서명된 파일 확인값에 {name} 이(가) 없어 안전하게 설치할 수 없습니다."
-        ));
+        return err(tf!("update.error.missing_checksum", name = name));
     };
 
     // GitHub digest 는 같은 릴리스에서 오므로 서명을 대신하지 못한다. 있으면 같은 값인지만 본다.
@@ -354,7 +353,7 @@ pub fn verify_package(
         .as_deref()
         .is_some_and(|d| !d.eq_ignore_ascii_case(&sha))
     {
-        return err("릴리스 파일의 확인값이 서명된 값과 달라 설치하지 않았습니다.");
+        return err(t!("update.error.checksum_mismatch_signed"));
     }
     Ok(UpdatePackage {
         asset: pending.asset.clone(),

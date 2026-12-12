@@ -4,6 +4,7 @@
 //! 4) 크기 검사 후 디코딩 (JPEG 은 필요한 크기까지만) 5) EXIF · 메타 정보 읽기, 방향 반영
 //! 6) 화면 색 공간으로 변환
 
+use iv_core::t;
 use std::sync::Arc;
 
 use image::RgbaImage;
@@ -16,7 +17,7 @@ use crate::animation::AnimationSource;
 use crate::detect::{self, Kind};
 use crate::formats::{self, Request};
 use crate::{
-    DecodeError, MSG_NO_CODEC, Result, ensure_within_pixel_limit, exif_items, jpeg, metadata,
+    DecodeError, Result, ensure_within_pixel_limit, exif_items, jpeg, metadata, msg_no_codec,
     tiff_pages,
 };
 
@@ -139,15 +140,13 @@ fn try_animation(
 /// 이미지 데이터 전체를 디코딩한다.
 pub fn decode(data: Arc<[u8]>, options: &DecodeOptions) -> Result<DecodeResult> {
     if data.is_empty() {
-        return Err(DecodeError::failed("빈 파일입니다."));
+        return Err(DecodeError::failed(t!("error.empty_file")));
     }
     if iv_core::format::looks_like_script_or_document(&data[..data.len().min(64)]) {
-        return Err(DecodeError::failed(
-            "지원하지 않는 형식입니다. (텍스트/벡터/문서 형식)",
-        ));
+        return Err(DecodeError::failed(t!("error.text_or_vector_format")));
     }
     let kind = detect::sniff(&data, options.file_name.as_deref())
-        .ok_or_else(|| DecodeError::failed(MSG_NO_CODEC))?;
+        .ok_or_else(|| DecodeError::failed(msg_no_codec()))?;
 
     if kind.may_be_animated()
         && let Some(result) = try_animation(&data, kind, options)?
@@ -170,7 +169,7 @@ pub fn decode(data: Arc<[u8]>, options: &DecodeOptions) -> Result<DecodeResult> 
     let max_pixels = options.max_pixels;
     let check = move |w: u32, h: u32| {
         if w == 0 || h == 0 {
-            return Err(DecodeError::failed("이미지 크기 정보를 읽을 수 없습니다."));
+            return Err(DecodeError::failed(t!("error.no_image_size")));
         }
         ensure_within_pixel_limit(w as u64, h as u64, max_pixels)
     };
@@ -219,7 +218,7 @@ pub fn decode(data: Arc<[u8]>, options: &DecodeOptions) -> Result<DecodeResult> 
     let source_color_profile = match raster.color_done {
         Some(outcome) => outcome.source_profile,
         None if raster.gray => raster.icc.as_deref().map(|icc| {
-            iv_color::icc_description(icc).unwrap_or_else(|| "(이름 없는 프로필)".to_owned())
+            iv_color::icc_description(icc).unwrap_or_else(|| t!("color.unnamed_profile").to_owned())
         }),
         None => {
             iv_color::convert_rgba8(&mut image, raster.icc.as_deref(), &options.output)

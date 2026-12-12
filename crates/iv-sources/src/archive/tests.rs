@@ -476,7 +476,7 @@ fn encrypted_rar_entries_are_listed_as_unsupported() {
         .open_image(&list[0], &CancelToken::none())
         .err()
         .unwrap();
-    assert_eq!(err.message(), MSG_ENTRY_ENCRYPTED);
+    assert_eq!(err.message(), msg_entry_encrypted());
 }
 
 #[test]

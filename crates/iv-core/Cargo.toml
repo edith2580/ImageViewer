@@ -13,6 +13,7 @@ dirs = "7"
 log = { version = "0.4", features = ["std"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+sys-locale = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_UI_Shell", "Win32_Globalization"] }

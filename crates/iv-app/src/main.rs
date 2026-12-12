@@ -23,6 +23,7 @@ mod viewer;
 mod watch;
 mod wheel;
 
+use iv_core::t;
 use std::path::PathBuf;
 
 use iv_core::cmdline::{self, CommandLineOptions};
@@ -69,7 +70,7 @@ fn install_panic_logger() {
         let thread = std::thread::current();
         log::error!(
             "처리되지 않은 패닉 [{}]{location}: {message}",
-            thread.name().unwrap_or("이름 없는 스레드")
+            thread.name().unwrap_or(t!("app.unnamed_thread"))
         );
         default(info);
     }));
@@ -78,6 +79,15 @@ fn install_panic_logger() {
 fn main() -> eframe::Result {
     iv_core::logging::FileLogger::new(iv_core::paths::log_directory()).install();
     install_panic_logger();
+
+    // 시험용: IMAGEVIEWER_SETTINGS 로 설정 파일 위치를 바꿀 수 있다 (기본은 C# 판과 같은 파일).
+    let mut store = match std::env::var_os("IMAGEVIEWER_SETTINGS") {
+        Some(path) if !path.is_empty() => SettingsStore::new(PathBuf::from(path)),
+        _ => SettingsStore::at_default_location(),
+    };
+    store.load();
+    // 화면 문구(명령줄 오류 포함)를 만들기 전에 언어를 정한다.
+    let languages = iv_core::i18n::init(&store.current().language);
 
     let options = cmdline::parse(std::env::args().skip(1));
     if options.register_shell || options.unregister_shell {
@@ -100,12 +110,6 @@ fn main() -> eframe::Result {
         error: start_error,
         ..
     } = options;
-    // 시험용: IMAGEVIEWER_SETTINGS 로 설정 파일 위치를 바꿀 수 있다 (기본은 C# 판과 같은 파일).
-    let mut store = match std::env::var_os("IMAGEVIEWER_SETTINGS") {
-        Some(path) if !path.is_empty() => SettingsStore::new(PathBuf::from(path)),
-        _ => SettingsStore::at_default_location(),
-    };
-    store.load();
     let window = store.current().window.clone();
 
     let mut viewport = egui::ViewportBuilder::default()
@@ -132,7 +136,15 @@ fn main() -> eframe::Result {
     let result = eframe::run_native(
         "ImageViewer",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, store, start_path, start_error)))),
+        Box::new(move |cc| {
+            Ok(Box::new(app::App::new(
+                cc,
+                store,
+                languages,
+                start_path,
+                start_error,
+            )))
+        }),
     );
     // 업데이트를 적용하려고 창을 닫았으면 (설정 저장 뒤) 설치 프로그램 또는 새 실행 파일을 실행한다.
     update::run_pending();

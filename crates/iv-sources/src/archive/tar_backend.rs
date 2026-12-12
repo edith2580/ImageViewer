@@ -1,5 +1,6 @@
 //! TAR · CBT (압축하지 않은 tar). 목록을 읽을 때 각 항목 데이터의 위치를 기억해 두고, 읽을 때는 그 위치로 바로 이동한다.
 
+use iv_core::t;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -10,7 +11,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use iv_core::{CancelToken, Timestamp};
 
 use super::{
-    Backend, MSG_ENTRY_CORRUPT, MSG_ENTRY_NOT_FOUND, MSG_OPEN_FAILED, RawEntry, ReadContext,
+    Backend, RawEntry, ReadContext, msg_entry_corrupt, msg_entry_not_found, msg_open_failed,
     normalize_key, read_all,
 };
 use crate::{Result, SourceError};
@@ -59,7 +60,7 @@ pub(crate) struct TarBackend {
 
 impl TarBackend {
     pub fn open(path: &Path) -> Result<Self> {
-        let file = File::open(path).map_err(|e| SourceError::user_with(MSG_OPEN_FAILED, e))?;
+        let file = File::open(path).map_err(|e| SourceError::user_with(msg_open_failed(), e))?;
         Ok(Self {
             file: BufReader::new(file),
             locations: HashMap::new(),
@@ -75,19 +76,19 @@ impl Backend for TarBackend {
     fn entries(&mut self, cancel: &CancelToken) -> Result<Vec<RawEntry>> {
         self.file
             .seek(SeekFrom::Start(0))
-            .map_err(|e| SourceError::user_with(MSG_OPEN_FAILED, e))?;
+            .map_err(|e| SourceError::user_with(msg_open_failed(), e))?;
         self.locations.clear();
         let mut list = Vec::new();
         let mut archive = tar::Archive::new(&mut self.file);
         let entries = archive
             .entries_with_seek()
-            .map_err(|e| SourceError::user_with(MSG_OPEN_FAILED, e))?;
+            .map_err(|e| SourceError::user_with(msg_open_failed(), e))?;
         for entry in entries {
             if cancel.is_cancelled() {
                 return Err(SourceError::Cancelled);
             }
             let entry = entry.map_err(|e| {
-                SourceError::user_with("압축 파일이 손상되었거나 지원하지 않는 형식입니다.", e)
+                SourceError::user_with(t!("error.archive_damaged_or_unsupported"), e)
             })?;
             if !entry.header().entry_type().is_file() {
                 continue;
@@ -118,19 +119,17 @@ impl Backend for TarBackend {
         let loc = self
             .locations
             .get(key)
-            .ok_or_else(|| SourceError::user(MSG_ENTRY_NOT_FOUND))?;
+            .ok_or_else(|| SourceError::user(msg_entry_not_found()))?;
         self.file
             .seek(SeekFrom::Start(loc.offset))
-            .map_err(|e| SourceError::user_with(MSG_ENTRY_CORRUPT, e))?;
+            .map_err(|e| SourceError::user_with(msg_entry_corrupt(), e))?;
         let mut limited = (&mut self.file).take(loc.size);
         let cancel = ctx.cancel.clone();
         let data = read_all(&mut limited, loc.size, ctx.max_entry_bytes, &move || {
             cancel.is_cancelled()
         })?;
         if data.len() as u64 != loc.size {
-            return Err(SourceError::user(
-                "압축 파일이 손상되었습니다. (항목이 예상보다 짧음)",
-            ));
+            return Err(SourceError::user(t!("error.archive_truncated")));
         }
         Ok(data.into())
     }

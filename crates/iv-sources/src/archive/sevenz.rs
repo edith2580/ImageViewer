@@ -9,6 +9,7 @@
 //! C# 판은 SharpCompress 의 공개하지 않는 구조를 리플렉션으로 썼지만,
 //! sevenz-rust2 는 블록 단위 해제(`BlockDecoder`)를 공개 API 로 제공하므로 그런 해킹이 필요 없다.
 
+use iv_core::t;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read};
@@ -23,8 +24,8 @@ use iv_core::{CancelToken, Timestamp};
 use sevenz_rust2::{Archive, ArchiveEntry, BlockDecoder, Password};
 
 use super::{
-    Backend, EntryCache, MSG_ENTRY_CORRUPT, MSG_ENTRY_ENCRYPTED, MSG_ENTRY_NOT_FOUND,
-    MSG_OPEN_FAILED, RawEntry, ReadContext, normalize_key, read_all,
+    Backend, EntryCache, RawEntry, ReadContext, msg_entry_corrupt, msg_entry_encrypted,
+    msg_entry_not_found, msg_open_failed, normalize_key, read_all,
 };
 use crate::{Result, SourceError};
 
@@ -39,13 +40,13 @@ pub(crate) struct SevenZipBackend {
 
 impl SevenZipBackend {
     pub fn open(path: &Path) -> Result<Self> {
-        let file = File::open(path).map_err(|e| SourceError::user_with(MSG_OPEN_FAILED, e))?;
+        let file = File::open(path).map_err(|e| SourceError::user_with(msg_open_failed(), e))?;
         let archive =
             Archive::read(&mut BufReader::new(file), &Password::empty()).map_err(|e| match e {
                 sevenz_rust2::Error::PasswordRequired => {
-                    SourceError::user("암호로 보호된 압축 파일은 지원하지 않습니다.")
+                    SourceError::user(t!("error.archive_encrypted"))
                 }
-                other => SourceError::user_with(MSG_OPEN_FAILED, other),
+                other => SourceError::user_with(msg_open_failed(), other),
             })?;
         Ok(Self {
             path: path.to_path_buf(),
@@ -113,7 +114,7 @@ impl Backend for SevenZipBackend {
                 unsupported: self
                     .archive
                     .is_file_encrypted(i)
-                    .then_some(MSG_ENTRY_ENCRYPTED),
+                    .then_some(msg_entry_encrypted()),
             });
         }
         Ok(list)
@@ -126,9 +127,9 @@ impl Backend for SevenZipBackend {
         let file_index = *self
             .index_of
             .get(key)
-            .ok_or_else(|| SourceError::user(MSG_ENTRY_NOT_FOUND))?;
+            .ok_or_else(|| SourceError::user(msg_entry_not_found()))?;
         if self.archive.is_file_encrypted(file_index) {
-            return Err(SourceError::user(MSG_ENTRY_ENCRYPTED));
+            return Err(SourceError::user(msg_entry_encrypted()));
         }
         let Some(block) = self
             .archive
@@ -244,7 +245,7 @@ impl BlockWorker {
     /// `file_index` 의 내용을 요청하고 기다린다. 취소되면 스레드를 멈추게 하고 `Cancelled`.
     fn request(&mut self, file_index: usize, cancel: &CancelToken) -> Response {
         if self.requests.send(file_index).is_err() {
-            return Err(SourceError::user(MSG_ENTRY_CORRUPT));
+            return Err(SourceError::user(msg_entry_corrupt()));
         }
         loop {
             if cancel.is_cancelled() {
@@ -255,7 +256,7 @@ impl BlockWorker {
                 Ok(response) => return response,
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
-                    return Err(SourceError::user(MSG_ENTRY_CORRUPT));
+                    return Err(SourceError::user(msg_entry_corrupt()));
                 }
             }
         }
@@ -290,7 +291,7 @@ impl WorkerJob {
             Err(e) => {
                 let _ = self
                     .responses
-                    .send(Err(SourceError::user_with(MSG_ENTRY_CORRUPT, e)));
+                    .send(Err(SourceError::user_with(msg_entry_corrupt(), e)));
                 return;
             }
         };
@@ -329,7 +330,7 @@ impl WorkerJob {
                         *target = None;
                         if self
                             .responses
-                            .send(Err(SourceError::user(MSG_ENTRY_NOT_FOUND)))
+                            .send(Err(SourceError::user(msg_entry_not_found())))
                             .is_err()
                         {
                             return Ok(false);
@@ -380,10 +381,10 @@ impl WorkerJob {
         if let Some(_t) = still_pending {
             let error = match outcome {
                 Err(sevenz_rust2::Error::PasswordRequired) => {
-                    SourceError::user(MSG_ENTRY_ENCRYPTED)
+                    SourceError::user(msg_entry_encrypted())
                 }
-                Err(e) => SourceError::user_with(MSG_ENTRY_CORRUPT, e),
-                Ok(_) => SourceError::user(MSG_ENTRY_NOT_FOUND),
+                Err(e) => SourceError::user_with(msg_entry_corrupt(), e),
+                Ok(_) => SourceError::user(msg_entry_not_found()),
             };
             let _ = self.responses.send(Err(error));
         }

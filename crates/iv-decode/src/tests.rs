@@ -376,7 +376,7 @@ fn corrupt_images_report_errors() {
     );
     assert_eq!(
         decode_bytes(random, "r.png").unwrap_err().message(),
-        MSG_NO_CODEC
+        msg_no_codec()
     );
 }
 

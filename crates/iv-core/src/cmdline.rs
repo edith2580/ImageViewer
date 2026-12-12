@@ -2,6 +2,7 @@
 //!
 //! `imageviewer [경로] [--register-shell | --unregister-shell]` — 경로는 첫 번째 것만 쓴다.
 
+use crate::{t, tf};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -39,9 +40,9 @@ where
         return options;
     };
     match normalize_path(&path) {
-        None => options.error = Some("경로 형식이 올바르지 않습니다.".to_owned()),
+        None => options.error = Some(t!("error.invalid_path").to_owned()),
         Some(p) if !p.exists() => {
-            options.error = Some(format!("경로를 찾을 수 없습니다.\n{}", p.display()));
+            options.error = Some(tf!("error.path_not_found_at", path = p.display()));
         }
         Some(p) => options.path = Some(p),
     }

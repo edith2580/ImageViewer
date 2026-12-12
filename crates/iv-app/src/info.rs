@@ -5,10 +5,13 @@ use iv_core::{
     CivilDateTime, ColorManagementMode, ComicReadingDirection, DisplayMode, ImageFilter, ImageInfo,
     MetadataItem, Timestamp, file_size,
 };
+use iv_core::{t, tf};
 use iv_decode::DecodedImage;
 
 /// 이미지가 없을 때의 안내.
-pub const PLACEHOLDER_TEXT: &str = "폴더, 압축 파일(ZIP · 7z · RAR · TAR) 또는 이미지 파일을 열어 주세요.\n(파일 메뉴 · 드래그 앤 드롭 · 탐색기 우클릭 메뉴)";
+pub fn placeholder_text() -> &'static str {
+    t!("viewer.placeholder")
+}
 
 /// 천 단위 쉼표 (C# `N0`).
 pub fn group(n: u64) -> String {
@@ -25,10 +28,10 @@ pub fn group(n: u64) -> String {
 
 pub fn display_mode_name(mode: DisplayMode) -> &'static str {
     match mode {
-        DisplayMode::Original => "원본 크기",
-        DisplayMode::FitWidth => "너비 맞춤",
-        DisplayMode::FitHeight => "높이 맞춤",
-        DisplayMode::Fill => "화면 맞춤",
+        DisplayMode::Original => t!("display_mode.original"),
+        DisplayMode::FitWidth => t!("display_mode.fit_width"),
+        DisplayMode::FitHeight => t!("display_mode.fit_height"),
+        DisplayMode::Fill => t!("display_mode.fill"),
     }
 }
 
@@ -39,16 +42,16 @@ pub fn filter_name(filter: ImageFilter) -> &'static str {
 pub fn color_mode_name(mode: ColorManagementMode) -> &'static str {
     match mode {
         ColorManagementMode::Srgb => "sRGB",
-        ColorManagementMode::DisplayP3 => "Display P3 모니터로 간주",
-        ColorManagementMode::AdobeRgb => "Adobe RGB 모니터로 간주",
-        ColorManagementMode::Auto => "자동 (모니터 색 프로필)",
+        ColorManagementMode::DisplayP3 => t!("color_mode.display_p3"),
+        ColorManagementMode::AdobeRgb => t!("color_mode.adobe_rgb"),
+        ColorManagementMode::Auto => t!("color_mode.auto"),
     }
 }
 
 pub fn comic_direction_text(direction: ComicReadingDirection) -> &'static str {
     match direction {
-        ComicReadingDirection::RightToLeft => "우 → 좌 [2p, 1p]",
-        ComicReadingDirection::LeftToRight => "좌 → 우 [1p, 2p]",
+        ComicReadingDirection::RightToLeft => t!("comic.right_to_left"),
+        ComicReadingDirection::LeftToRight => t!("comic.left_to_right"),
     }
 }
 
@@ -77,7 +80,7 @@ pub fn position_text(
     if let Some((p, n)) = page
         && n > 1
     {
-        text.push_str(&format!("  ·  {}/{}쪽", p + 1, n));
+        text.push_str(&tf!("info.page_suffix", page = p + 1, count = n));
     }
     text
 }
@@ -123,64 +126,70 @@ pub fn build_info_items(
     color: Option<&ColorPanelInfo>,
 ) -> Vec<MetadataItem> {
     let mut items = vec![
-        MetadataItem::header("파일"),
-        MetadataItem::new("이름", info.display_path()),
+        MetadataItem::header(t!("menu.file")),
+        MetadataItem::new(t!("info.name"), info.display_path()),
     ];
     items.push(MetadataItem::new(
-        "크기",
-        format!(
-            "{} ({} 바이트)",
-            file_size::format(info.size as i64),
-            group(info.size)
+        t!("common.size"),
+        tf!(
+            "info.file_size",
+            size = file_size::format(info.size as i64),
+            bytes = group(info.size)
         ),
     ));
     if let Some(modified) = &info.modified_at {
-        items.push(MetadataItem::new("수정 날짜", format_timestamp(modified)));
+        items.push(MetadataItem::new(
+            t!("info.modified"),
+            format_timestamp(modified),
+        ));
     }
     let Some(decoded) = decoded else {
         return items;
     };
 
-    items.push(MetadataItem::header("이미지"));
+    items.push(MetadataItem::header(t!("info.image")));
     items.push(MetadataItem::new(
-        "해상도",
+        t!("info.resolution"),
         format!(
             "{} × {}",
             group(decoded.original_width as u64),
             group(decoded.original_height as u64)
         ),
     ));
-    items.push(MetadataItem::new("형식", decoded.format));
+    items.push(MetadataItem::new(t!("info.format"), decoded.format));
     if decoded.page_count > 1 {
         items.push(MetadataItem::new(
-            "페이지",
+            t!("info.page"),
             format!("{} / {}", decoded.page_index + 1, decoded.page_count),
         ));
     }
     if decoded.is_animated() {
         items.push(MetadataItem::new(
-            "프레임",
-            format!("{}개 (애니메이션)", decoded.frame_count()),
+            t!("info.frames"),
+            tf!("info.frame_count", count = decoded.frame_count()),
         ));
     }
     if !transform.is_identity() {
-        items.push(MetadataItem::new("표시 변환", transform.describe()));
+        items.push(MetadataItem::new(
+            t!("info.transform"),
+            transform.describe(),
+        ));
     }
 
-    items.push(MetadataItem::header("색 관리"));
+    items.push(MetadataItem::header(t!("menu.view.color_management")));
     if let Some(color) = color {
-        items.push(MetadataItem::new("방식", color.mode.clone()));
+        items.push(MetadataItem::new(t!("info.color_mode"), color.mode.clone()));
     }
     items.push(MetadataItem::new(
-        "출력 프로필",
+        t!("info.output_profile"),
         color.map_or_else(|| decoded.output.name().to_owned(), |c| c.status.clone()),
     ));
     items.push(MetadataItem::new(
-        "이미지 프로필",
+        t!("info.image_profile"),
         decoded
             .source_color_profile
             .clone()
-            .unwrap_or_else(|| "없음 (sRGB로 간주)".to_owned()),
+            .unwrap_or_else(|| t!("info.no_profile").to_owned()),
     ));
 
     if !decoded.exif.is_empty() {
@@ -188,7 +197,7 @@ pub fn build_info_items(
         items.extend(decoded.exif.iter().cloned());
     }
     if !decoded.metadata.is_empty() {
-        let mut header = MetadataItem::header("메타 정보");
+        let mut header = MetadataItem::header(t!("info.metadata"));
         header.is_copyable = true;
         items.push(header);
         items.extend(decoded.metadata.iter().cloned());
@@ -232,16 +241,16 @@ pub fn format_animation_info(
     let elapsed: u64 = delays_ms.iter().take(index).map(|&d| d as u64).sum();
     let total: u64 = delays_ms.iter().map(|&d| d as u64).sum();
     let delay = delays_ms.get(index).copied().unwrap_or(0);
-    format!(
-        "프레임 {} / {} \n{:.2} / {:.2}초  ·  지연 {}ms\n{} × {}  ·  {}",
-        index + 1,
-        count,
-        elapsed as f64 / 1000.0,
-        total as f64 / 1000.0,
-        delay,
-        group(width as u64),
-        group(height as u64),
-        format
+    tf!(
+        "info.animation_status",
+        frame = index + 1,
+        count = count,
+        time = format!("{:.2}", elapsed as f64 / 1000.0),
+        total = format!("{:.2}", total as f64 / 1000.0),
+        delay = delay,
+        width = group(width as u64),
+        height = group(height as u64),
+        format = format
     )
 }
 
@@ -256,13 +265,13 @@ pub fn static_frame_info(decoded: &DecodedImage) -> Option<String> {
             decoded.format,
         ))
     } else if decoded.page_count > 1 {
-        Some(format!(
-            "페이지 {} / {}\n{} × {}  ·  {}",
-            decoded.page_index + 1,
-            decoded.page_count,
-            group(decoded.width() as u64),
-            group(decoded.height() as u64),
-            decoded.format
+        Some(tf!(
+            "info.page_status",
+            page = decoded.page_index + 1,
+            count = decoded.page_count,
+            width = group(decoded.width() as u64),
+            height = group(decoded.height() as u64),
+            format = decoded.format
         ))
     } else {
         None

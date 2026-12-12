@@ -3,6 +3,7 @@
 //! 키는 가능하면 물리 키(자판 위치)로 판별한다. 한글 IME 가 켜져 있어도 단축키가 동작하게 하려는 것이다.
 
 use egui::{Key, Modifiers};
+use iv_core::t;
 
 /// 메인 창 단축키 동작.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,11 +277,11 @@ pub struct ShortcutGroup {
 /// 단축키 안내 창 위에 적는 기준 플랫폼.
 pub fn shortcut_platform_notice(is_mac: bool) -> &'static str {
     if is_mac {
-        "macOS 단축키 기준"
+        t!("shortcuts.platform.mac")
     } else if cfg!(target_os = "linux") {
-        "Linux 단축키 기준"
+        t!("shortcuts.platform.linux")
     } else {
-        "Windows 단축키 기준"
+        t!("shortcuts.platform.windows")
     }
 }
 
@@ -288,57 +289,45 @@ pub fn shortcut_platform_notice(is_mac: bool) -> &'static str {
 pub fn shortcut_groups(is_mac: bool) -> Vec<ShortcutGroup> {
     let window = if is_mac {
         vec![
-            ("⌃ + ⌘ + F / ⌥ + Enter", "전체 화면 전환"),
+            ("⌃ + ⌘ + F / ⌥ + Enter", t!("shortcuts.toggle_fullscreen")),
+            ("⌘ + W / ⌘ + Q / Esc", t!("shortcuts.exit")),
+            ("⌘ + M", t!("shortcuts.minimize")),
+            ("⌘ + ,", t!("shortcuts.open_settings")),
             (
-                "⌘ + W / ⌘ + Q / Esc",
-                "프로그램 종료 (대화 상자에서는 닫기)",
+                t!("shortcuts.backtick_key"),
+                t!("shortcuts.toggle_pin_bars"),
             ),
-            ("⌘ + M", "창 최소화"),
-            ("⌘ + ,", "설정 열기"),
-            ("백틱 (Esc 아래 키)", "상단 · 하단 바 고정(Pin) 일괄 전환"),
-            (
-                "⌥ + F / V / T / S / O",
-                "상단 메뉴 열기 (파일 · 보기 · 필터 · 슬라이드쇼 · 설정)",
-            ),
-            ("⌘ + O", "파일 / 압축 파일 열기"),
-            ("⌘ + ⇧ + O", "폴더 열기"),
-            ("Tab", "이미지 정보(EXIF) 패널"),
-            ("Return", "이미지 목록"),
-            (
-                "⌘ + ⌫ / Delete",
-                "현재 이미지 파일 삭제 (확인 후 휴지통으로, 압축 파일 안의 이미지 제외)",
-            ),
+            ("⌥ + F / V / T / S / O", t!("shortcuts.open_menus")),
+            ("⌘ + O", t!("shortcuts.open_file")),
+            ("⌘ + ⇧ + O", t!("shortcuts.open_folder")),
+            ("Tab", t!("shortcuts.info_panel")),
+            ("Return", t!("shortcuts.image_list")),
+            ("⌘ + ⌫ / Delete", t!("shortcuts.delete")),
         ]
     } else {
         vec![
-            ("Alt + Enter", "전체 화면 전환"),
-            ("Esc", "프로그램 종료 (대화 상자에서는 닫기)"),
-            ("백틱 (Esc 아래 키)", "상단 · 하단 바 고정(Pin) 일괄 전환"),
+            ("Alt + Enter", t!("shortcuts.toggle_fullscreen")),
+            ("Esc", t!("shortcuts.exit")),
             (
-                "Alt + F / V / T / S / O",
-                "상단 메뉴 열기 (파일 · 보기 · 필터 · 슬라이드쇼 · 설정)",
+                t!("shortcuts.backtick_key"),
+                t!("shortcuts.toggle_pin_bars"),
             ),
-            (
-                "메뉴에서 괄호 안 글자",
-                "그 메뉴 항목 실행 (예: 파일 메뉴의 \"종료(X)\" 는 X)",
-            ),
-            ("Ctrl + O", "파일 / 압축 파일 열기"),
-            ("Ctrl + Shift + O", "폴더 열기"),
-            ("Tab", "이미지 정보(EXIF) 패널"),
-            ("Enter", "이미지 목록"),
-            (
-                "Del",
-                "현재 이미지 파일 삭제 (확인 후 휴지통으로, 압축 파일 안의 이미지 제외)",
-            ),
+            ("Alt + F / V / T / S / O", t!("shortcuts.open_menus")),
+            (t!("shortcuts.access_key"), t!("shortcuts.access_key_help")),
+            ("Ctrl + O", t!("shortcuts.open_file")),
+            ("Ctrl + Shift + O", t!("shortcuts.open_folder")),
+            ("Tab", t!("shortcuts.info_panel")),
+            ("Enter", t!("shortcuts.image_list")),
+            ("Del", t!("shortcuts.delete")),
         ]
     };
     vec![
         ShortcutGroup {
-            title: "창 · 일반",
+            title: t!("shortcuts.group.window"),
             items: window,
         },
         ShortcutGroup {
-            title: "탐색 · 슬라이드쇼",
+            title: t!("settings.section.navigation"),
             items: vec![
                 (
                     if is_mac {
@@ -346,59 +335,76 @@ pub fn shortcut_groups(is_mac: bool) -> Vec<ShortcutGroup> {
                     } else {
                         "← / ↑ / Backspace"
                     },
-                    "이전 이미지",
+                    t!("shortcuts.previous_image"),
                 ),
-                ("→ / ↓", "다음 이미지"),
-                ("Home / End", "처음 / 마지막 이미지"),
-                ("[ / ]", "이전 / 다음 폴더 또는 압축 파일"),
-                (
-                    "PgUp / PgDn",
-                    "이전 / 다음 페이지 (다중 페이지 TIFF, 그 밖에는 이미지)",
-                ),
-                ("Space", "슬라이드쇼 재생 / 일시정지"),
+                ("→ / ↓", t!("shortcuts.next_image")),
+                ("Home / End", t!("shortcuts.first_last")),
+                ("[ / ]", t!("shortcuts.previous_next_source")),
+                ("PgUp / PgDn", t!("shortcuts.previous_next_page")),
+                ("Space", t!("shortcuts.slideshow")),
             ],
         },
         ShortcutGroup {
-            title: "보기 · 배율 · 필터",
+            title: t!("shortcuts.group.view"),
             items: vec![
-                ("0", "원본 크기"),
-                ("7", "너비 맞춤"),
-                ("8", "높이 맞춤"),
-                ("9", "화면 맞춤"),
-                (if is_mac { "⌘ + + / + / =" } else { "+ / =" }, "확대"),
-                (if is_mac { "⌘ + - / -" } else { "-" }, "축소"),
-                (if is_mac { "⌘ + 0" } else { "Ctrl + 0" }, "배율 초기화"),
-                ("R / L", "시계 / 반시계 방향 90° 회전"),
-                ("H / V", "좌우 / 상하 반전"),
-                ("U", "필터 없음"),
-                ("I", "부드럽게"),
-                ("S", "부드럽게 + 선명하게"),
+                ("0", t!("display_mode.original")),
+                ("7", t!("display_mode.fit_width")),
+                ("8", t!("display_mode.fit_height")),
+                ("9", t!("display_mode.fill")),
+                (
+                    if is_mac { "⌘ + + / + / =" } else { "+ / =" },
+                    t!("menu.view.zoom_in"),
+                ),
+                (
+                    if is_mac { "⌘ + - / -" } else { "-" },
+                    t!("menu.view.zoom_out"),
+                ),
+                (
+                    if is_mac { "⌘ + 0" } else { "Ctrl + 0" },
+                    t!("menu.view.reset_zoom"),
+                ),
+                ("R / L", t!("shortcuts.rotate")),
+                ("H / V", t!("shortcuts.flip")),
+                ("U", t!("filter.none")),
+                ("I", t!("filter.smooth")),
+                ("S", t!("filter.smooth_sharpen")),
             ],
         },
         ShortcutGroup {
-            title: "코믹 뷰어 (2페이지 보기)",
+            title: t!("shortcuts.group.comic"),
             items: vec![
-                ("C", "코믹 뷰어 (2페이지 보기) 전환"),
-                ("D", "페이지 방향 전환 (좌→우 [1p,2p] / 우→좌 [2p,1p])"),
-                ("B", "현재 2페이지 사이에 빈 페이지 삽입 / 제거"),
+                ("C", t!("shortcuts.toggle_comic")),
+                ("D", t!("shortcuts.comic_direction")),
+                ("B", t!("shortcuts.blank_page")),
             ],
         },
         ShortcutGroup {
-            title: "마우스",
+            title: t!("shortcuts.group.mouse"),
             items: vec![
-                ("휠 위 / 아래", "이전 / 다음 이미지 (설정 변경 가능)"),
+                (t!("shortcuts.wheel"), t!("shortcuts.wheel_action")),
                 (
-                    if is_mac { "⌘ + 휠" } else { "Ctrl + 휠" },
-                    "확대 / 축소 (휠 설정과 반대 동작)",
+                    if is_mac {
+                        t!("shortcuts.cmd_wheel")
+                    } else {
+                        t!("shortcuts.ctrl_wheel")
+                    },
+                    t!("shortcuts.zoom_wheel"),
                 ),
                 (
-                    if is_mac { "⇧ + 휠" } else { "Shift + 휠" },
-                    "이미지 상하 이동",
+                    if is_mac {
+                        t!("shortcuts.shift_wheel_mac")
+                    } else {
+                        t!("shortcuts.shift_wheel")
+                    },
+                    t!("shortcuts.scroll_vertical"),
                 ),
-                ("드래그", "창 이동 (전체 화면에서는 이미지 이동)"),
-                ("가운데 버튼 드래그", "이미지 이동"),
-                ("더블클릭", "최대화 / 복원"),
-                ("뒤로 / 앞으로 버튼", "이전 / 다음 이미지"),
+                (t!("shortcuts.drag"), t!("shortcuts.drag_action")),
+                (t!("shortcuts.middle_drag"), t!("shortcuts.pan")),
+                (
+                    t!("shortcuts.double_click"),
+                    t!("shortcuts.maximize_restore"),
+                ),
+                (t!("shortcuts.back_forward_buttons"), t!("wheel.navigate")),
             ],
         },
     ]

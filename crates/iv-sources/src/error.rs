@@ -1,3 +1,4 @@
+use iv_core::t;
 use std::error::Error as StdError;
 use std::fmt;
 
@@ -37,7 +38,7 @@ impl SourceError {
     /// 사용자에게 보여 줄 메시지.
     pub fn message(&self) -> &str {
         match self {
-            SourceError::Cancelled => "작업이 취소되었습니다.",
+            SourceError::Cancelled => t!("error.operation_cancelled"),
             SourceError::User { message, .. } => message,
         }
     }

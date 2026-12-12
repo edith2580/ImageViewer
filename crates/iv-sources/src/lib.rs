@@ -10,6 +10,7 @@ mod archive;
 mod error;
 mod folder;
 
+use iv_core::t;
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -97,7 +98,7 @@ pub fn open(path: &Path, max_entry_bytes: u64) -> Result<OpenedSource> {
         });
     }
     if !path.is_file() {
-        return Err(SourceError::user("경로를 찾을 수 없습니다."));
+        return Err(SourceError::user(t!("error.path_not_found")));
     }
     if format::is_archive_file(path) {
         return Ok(OpenedSource {
@@ -109,7 +110,7 @@ pub fn open(path: &Path, max_entry_bytes: u64) -> Result<OpenedSource> {
         let folder: PathBuf = match path.parent() {
             Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
             Some(_) => PathBuf::from("."),
-            None => return Err(SourceError::user("폴더 경로를 확인할 수 없습니다.")),
+            None => return Err(SourceError::user(t!("error.folder_path_unknown"))),
         };
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
         return Ok(OpenedSource {
@@ -117,7 +118,5 @@ pub fn open(path: &Path, max_entry_bytes: u64) -> Result<OpenedSource> {
             initial_file_name: name,
         });
     }
-    Err(SourceError::user(
-        "지원하지 않는 파일 형식입니다. 폴더, 압축 파일(ZIP · 7z · RAR · TAR) 또는 이미지 파일을 열어 주세요.",
-    ))
+    Err(SourceError::user(t!("error.unsupported_file_type")))
 }

@@ -2,6 +2,7 @@
 //! 바뀌면 [`ColorManager::generation`] 이 올라가고 등록한 알림이 불린다
 //! (디코딩 캐시 · 렌더링 · 썸네일을 새 색 공간으로 다시 만들게 한다).
 
+use iv_core::{t, tf};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -37,13 +38,13 @@ pub fn resolve(
         ColorManagementMode::DisplayP3 => {
             return (
                 OutputColorProfile::display_p3(),
-                "Display P3 (직접 선택)".into(),
+                t!("color.display_p3_manual").into(),
             );
         }
         ColorManagementMode::AdobeRgb => {
             return (
                 OutputColorProfile::adobe_rgb(),
-                "Adobe RGB (직접 선택)".into(),
+                t!("color.adobe_rgb_manual").into(),
             );
         }
         ColorManagementMode::Auto => {}
@@ -51,12 +52,15 @@ pub fn resolve(
 
     if let Some(reason) = &display.os_managed_reason {
         // 이유 문구 뒤에 조사를 붙이지 않도록 "… 켜짐" 으로 쓴다 (예: "sRGB (Windows 자동 색 관리 켜짐)").
-        return (OutputColorProfile::srgb(), format!("sRGB ({reason} 켜짐)"));
+        return (
+            OutputColorProfile::srgb(),
+            tf!("color.srgb_reason_on", reason = reason),
+        );
     }
     let Some(icc) = &display.monitor_icc else {
         return (
             OutputColorProfile::srgb(),
-            "sRGB (모니터 색 프로필 없음)".into(),
+            t!("color.srgb_no_monitor_profile").into(),
         );
     };
     let fallback = display
@@ -64,21 +68,21 @@ pub fn resolve(
         .as_deref()
         .and_then(|f| Path::new(f).file_stem())
         .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "모니터".into());
+        .unwrap_or_else(|| t!("color.monitor").into());
     let Some(monitor) = OutputColorProfile::from_icc(icc, &fallback) else {
         return (
             OutputColorProfile::srgb(),
-            "sRGB (모니터 색 프로필을 읽을 수 없음)".into(),
+            t!("color.srgb_unreadable_monitor_profile").into(),
         );
     };
     if looks_like_srgb(
         Some(monitor.name()),
         display.monitor_profile_file.as_deref(),
     ) {
-        let status = format!("sRGB (모니터 프로필: {})", monitor.name());
+        let status = tf!("color.srgb_monitor_profile", name = monitor.name());
         return (OutputColorProfile::srgb(), status);
     }
-    let status = format!("모니터 프로필: {}", monitor.name());
+    let status = tf!("color.monitor_profile", name = monitor.name());
     (monitor, status)
 }
 

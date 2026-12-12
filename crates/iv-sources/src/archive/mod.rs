@@ -12,6 +12,7 @@ mod sevenz;
 mod tar_backend;
 mod zip_backend;
 
+use iv_core::{t, tf};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{ErrorKind, Read};
@@ -48,12 +49,21 @@ pub enum ArchiveKind {
     Tar,
 }
 
-const MSG_ENTRY_NOT_FOUND: &str = "압축 파일 항목을 찾을 수 없습니다.";
-const MSG_ENTRY_CORRUPT: &str = "압축 파일 항목을 읽을 수 없습니다. 손상되었을 수 있습니다.";
-const MSG_ENTRY_ENCRYPTED: &str = "암호로 보호된 압축 파일 항목은 지원하지 않습니다.";
-const MSG_OPEN_FAILED: &str =
-    "압축 파일을 열 수 없습니다. 손상되었거나 지원하지 않는 형식입니다. (ZIP · 7z · RAR · TAR)";
-const MSG_TOO_LARGE: &str = "압축 파일 항목의 압축 해제 크기가 허용 한도를 초과했습니다.";
+fn msg_entry_not_found() -> &'static str {
+    t!("error.archive_entry_not_found")
+}
+fn msg_entry_corrupt() -> &'static str {
+    t!("error.archive_entry_corrupt")
+}
+fn msg_entry_encrypted() -> &'static str {
+    t!("error.archive_entry_encrypted")
+}
+fn msg_open_failed() -> &'static str {
+    t!("error.archive_unreadable")
+}
+fn msg_too_large() -> &'static str {
+    t!("error.archive_entry_too_large")
+}
 
 /// 헤더에 적힌 크기로 정하는 버퍼 초기 크기 (최대 [`MAX_INITIAL_CAPACITY`]). 크기를 모르면(음수) 0.
 pub fn initial_capacity(declared_size: i64, max_entry_bytes: u64) -> usize {
@@ -79,10 +89,10 @@ pub(crate) fn read_all(
             Ok(0) => break,
             Ok(n) => n,
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(e) => return Err(SourceError::user_with(MSG_ENTRY_CORRUPT, e)),
+            Err(e) => return Err(SourceError::user_with(msg_entry_corrupt(), e)),
         };
         if out.len() as u64 + n as u64 > limit {
-            return Err(SourceError::user(MSG_TOO_LARGE));
+            return Err(SourceError::user(msg_too_large()));
         }
         out.extend_from_slice(&buf[..n]);
     }
@@ -281,9 +291,9 @@ impl ArchiveSource {
             if let Some(reason) = entry.unsupported {
                 info = info.unsupported(reason);
             } else if entry.size > self.max_entry_bytes {
-                info = info.unsupported(format!(
-                    "압축 파일 항목이 너무 큽니다 ({}).",
-                    file_size::format(entry.size as i64)
+                info = info.unsupported(tf!(
+                    "error.archive_entry_too_large_size",
+                    size = file_size::format(entry.size as i64)
                 ));
             }
             list.push(info);
@@ -325,14 +335,14 @@ impl ImageSource for ArchiveSource {
 
     fn open_image(&self, image: &ImageInfo, cancel: &CancelToken) -> Result<ImageData> {
         let Some(key) = image.entry_path.as_deref() else {
-            return Err(SourceError::user("압축 파일 항목 경로가 없습니다."));
+            return Err(SourceError::user(t!("error.archive_entry_no_path")));
         };
         if !image.is_supported {
             return Err(SourceError::user(
                 image
                     .unsupported_reason
                     .clone()
-                    .unwrap_or_else(|| "지원하지 않는 항목입니다.".into()),
+                    .unwrap_or_else(|| t!("error.unsupported_entry").into()),
             ));
         }
 
@@ -354,7 +364,7 @@ impl ImageSource for ArchiveSource {
             .as_ref()
             .and_then(|e| e.get(key))
             .cloned()
-            .ok_or_else(|| SourceError::user(MSG_ENTRY_NOT_FOUND))?;
+            .ok_or_else(|| SourceError::user(msg_entry_not_found()))?;
         if let Some(reason) = entry.unsupported {
             return Err(SourceError::user(reason));
         }
@@ -401,11 +411,9 @@ pub(crate) fn detect_kind(header: &[u8]) -> Option<ArchiveKind> {
 
 fn open_backend(path: &Path) -> Result<(ArchiveKind, Box<dyn Backend>)> {
     let mut file = File::open(path).map_err(|e| match e.kind() {
-        ErrorKind::NotFound => SourceError::user_with("압축 파일을 찾을 수 없습니다.", e),
-        ErrorKind::PermissionDenied => {
-            SourceError::user_with("압축 파일에 접근할 권한이 없습니다.", e)
-        }
-        _ => SourceError::user_with(MSG_OPEN_FAILED, e),
+        ErrorKind::NotFound => SourceError::user_with(t!("error.archive_not_found"), e),
+        ErrorKind::PermissionDenied => SourceError::user_with(t!("error.archive_access_denied"), e),
+        _ => SourceError::user_with(msg_open_failed(), e),
     })?;
 
     let mut header = [0u8; 512];
@@ -415,7 +423,7 @@ fn open_backend(path: &Path) -> Result<(ArchiveKind, Box<dyn Backend>)> {
             Ok(0) => break,
             Ok(n) => filled += n,
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(e) => return Err(SourceError::user_with(MSG_OPEN_FAILED, e)),
+            Err(e) => return Err(SourceError::user_with(msg_open_failed(), e)),
         }
     }
     drop(file);

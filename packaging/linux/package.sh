@@ -24,10 +24,12 @@ esac
 
 mkdir -p "$OUT"
 
-# tar.gz: 실행 파일 하나 (v1.x(C# 판)는 게시 폴더 전체였다)
+# tar.gz: 실행 파일 + 언어 폴더 (v1.x(C# 판)는 게시 폴더 전체였다)
 mkdir -p "$WORK/tar"
 cp "$BINARY" "$WORK/tar/ImageViewer"
 chmod +x "$WORK/tar/ImageViewer"
+# 언어 파일: 실행 파일 옆 lang 폴더에 언어 파일(.json)을 넣으면 언어 목록에 나타난다.
+cp -R "$HERE/../../lang" "$WORK/tar/lang"
 tar -czf "$OUT/ImageViewer-$VERSION-$RID.tar.gz" -C "$WORK/tar" .
 
 # AppImage
@@ -35,6 +37,7 @@ APPDIR="$WORK/ImageViewer.AppDir"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 cp "$BINARY" "$APPDIR/usr/bin/ImageViewer"
 chmod +x "$APPDIR/usr/bin/ImageViewer"
+cp -R "$HERE/../../lang" "$APPDIR/usr/bin/lang"
 cp "$ASSETS/ImageViewer.png" "$APPDIR/ImageViewer.png"
 cp "$ASSETS/ImageViewer.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/ImageViewer.png"
 ln -sf ImageViewer.png "$APPDIR/.DirIcon"

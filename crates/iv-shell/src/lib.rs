@@ -7,6 +7,7 @@ pub mod linux;
 #[cfg(windows)]
 pub mod windows;
 
+use iv_core::t;
 use std::io;
 use std::path::PathBuf;
 
@@ -181,7 +182,7 @@ impl ShellIntegration {
         {
             Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "Windows 에서만 지원합니다.",
+                t!("shell.windows_only"),
             ))
         }
     }
@@ -193,9 +194,9 @@ impl ShellIntegration {
         if self.state() == RegistrationState::Outdated {
             match self.register() {
                 Ok(()) => refreshed.push(if cfg!(target_os = "linux") {
-                    "Linux 데스크톱 엔트리"
+                    t!("shell.linux_desktop_entry")
                 } else {
-                    "탐색기 메뉴"
+                    t!("shell.explorer_menu")
                 }),
                 Err(e) => log::warn!("예전 등록을 새로 고치지 못했습니다: {e}"),
             }
@@ -205,7 +206,7 @@ impl ShellIntegration {
             .is_ok_and(|s| s == RegistrationState::Outdated)
         {
             match self.register_default_app() {
-                Ok(()) => refreshed.push("기본 앱 후보"),
+                Ok(()) => refreshed.push(t!("shell.default_app")),
                 Err(e) => log::warn!("예전 등록을 새로 고치지 못했습니다: {e}"),
             }
         }

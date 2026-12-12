@@ -7,6 +7,7 @@
 //! - 읽지 못하는 것 (libarchive 와 같다): 암호, RAR 4 솔리드 스트림의 두 번째 이후 항목, RAR 7 의 새 압축 방식.
 //!   이런 항목은 목록에 "지원하지 않음"으로 표시한다.
 
+use iv_core::t;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufReader, Write};
@@ -18,16 +19,23 @@ use iv_core::{CancelToken, CivilDateTime, Timestamp};
 use rar_reader::{Archive, Error as RarError, Format, Limits, Unsupported};
 
 use super::{
-    Backend, MSG_ENTRY_CORRUPT, MSG_ENTRY_ENCRYPTED, MSG_ENTRY_NOT_FOUND, MSG_OPEN_FAILED,
-    MSG_TOO_LARGE, RawEntry, ReadContext, normalize_key,
+    Backend, RawEntry, ReadContext, msg_entry_corrupt, msg_entry_encrypted, msg_entry_not_found,
+    msg_open_failed, msg_too_large, normalize_key,
 };
 use crate::{Result, SourceError};
 
-const MSG_RAR4_SOLID: &str = "RAR 4 솔리드 압축의 두 번째 이후 항목은 지원하지 않습니다. (RAR 5 로 다시 압축하면 읽을 수 있습니다)";
-const MSG_UNSUPPORTED_METHOD: &str = "지원하지 않는 RAR 압축 방식입니다.";
-const MSG_HEADERS_ENCRYPTED: &str =
-    "파일 이름까지 암호로 보호된 RAR 압축 파일은 지원하지 않습니다.";
-const MSG_MISSING_VOLUME: &str = "분할 압축 파일의 일부(다음 볼륨)를 찾을 수 없습니다.";
+fn msg_rar4_solid() -> &'static str {
+    t!("error.rar4_solid")
+}
+fn msg_unsupported_method() -> &'static str {
+    t!("error.rar_unsupported_method")
+}
+fn msg_headers_encrypted() -> &'static str {
+    t!("error.rar_encrypted_headers")
+}
+fn msg_missing_volume() -> &'static str {
+    t!("error.rar_missing_volume")
+}
 
 pub(crate) struct RarBackend {
     archive: Archive<BufReader<File>>,
@@ -48,48 +56,48 @@ fn limits() -> Limits {
 fn open_error(e: RarError) -> SourceError {
     match e {
         RarError::Unsupported(Unsupported::EncryptedHeaders) => {
-            SourceError::user(MSG_HEADERS_ENCRYPTED)
+            SourceError::user(msg_headers_encrypted())
         }
         RarError::MissingVolume(_) | RarError::WrongVolume { .. } => {
-            SourceError::user(MSG_MISSING_VOLUME)
+            SourceError::user(msg_missing_volume())
         }
-        RarError::NotFirstVolume => SourceError::user(
-            "분할 압축 파일의 첫 번째 볼륨이 아닙니다. 첫 번째 파일(.part1.rar 또는 .rar)을 여세요.",
-        ),
-        other => SourceError::user_with(MSG_OPEN_FAILED, io::Error::other(other.to_string())),
+        RarError::NotFirstVolume => SourceError::user(t!("error.rar_not_first_volume")),
+        other => SourceError::user_with(msg_open_failed(), io::Error::other(other.to_string())),
     }
 }
 
 fn read_error(e: RarError) -> SourceError {
     match e {
-        RarError::Unsupported(Unsupported::EncryptedData) => SourceError::user(MSG_ENTRY_ENCRYPTED),
-        RarError::Unsupported(Unsupported::Rar4Solid) => SourceError::user(MSG_RAR4_SOLID),
-        RarError::Unsupported(_) => SourceError::user(MSG_UNSUPPORTED_METHOD),
-        RarError::Limit(_) => SourceError::user(MSG_TOO_LARGE),
+        RarError::Unsupported(Unsupported::EncryptedData) => {
+            SourceError::user(msg_entry_encrypted())
+        }
+        RarError::Unsupported(Unsupported::Rar4Solid) => SourceError::user(msg_rar4_solid()),
+        RarError::Unsupported(_) => SourceError::user(msg_unsupported_method()),
+        RarError::Limit(_) => SourceError::user(msg_too_large()),
         RarError::MissingVolume(_) | RarError::WrongVolume { .. } => {
-            SourceError::user(MSG_MISSING_VOLUME)
+            SourceError::user(msg_missing_volume())
         }
         RarError::Output(e) if e.kind() == io::ErrorKind::Interrupted => SourceError::Cancelled,
         RarError::Output(e) if e.kind() == io::ErrorKind::FileTooLarge => {
-            SourceError::user(MSG_TOO_LARGE)
+            SourceError::user(msg_too_large())
         }
-        other => SourceError::user_with(MSG_ENTRY_CORRUPT, io::Error::other(other.to_string())),
+        other => SourceError::user_with(msg_entry_corrupt(), io::Error::other(other.to_string())),
     }
 }
 
 /// 항목을 읽기 전에 알 수 있는 "지원하지 않음" 이유.
 fn unsupported_reason(format: Format, entry: &rar_reader::Entry) -> Option<&'static str> {
     if entry.encrypted {
-        return Some(MSG_ENTRY_ENCRYPTED);
+        return Some(msg_entry_encrypted());
     }
     match format {
         // RAR 4: 솔리드 스트림을 잇는 항목, RAR 1.5 · 2.x 압축(unpack 15 ~ 26)
-        Format::Rar4 if entry.solid => Some(MSG_RAR4_SOLID),
+        Format::Rar4 if entry.solid => Some(msg_rar4_solid()),
         Format::Rar4 if entry.unpack_version < 29 && entry.method != rar_reader::Method::Store => {
-            Some(MSG_UNSUPPORTED_METHOD)
+            Some(msg_unsupported_method())
         }
         // RAR 5: 압축 알고리즘 버전 1 (RAR 7)
-        Format::Rar5 if entry.unpack_version > 50 => Some(MSG_UNSUPPORTED_METHOD),
+        Format::Rar5 if entry.unpack_version > 50 => Some(msg_unsupported_method()),
         _ => None,
     }
 }
@@ -164,7 +172,7 @@ impl RarBackend {
     ) -> Result<Vec<u8>> {
         let size = self.archive.entries()[index].size;
         if !discard && size > limit {
-            return Err(SourceError::user(MSG_TOO_LARGE));
+            return Err(SourceError::user(msg_too_large()));
         }
         let mut sink = LimitedSink {
             out: if discard {
@@ -223,7 +231,7 @@ impl Backend for RarBackend {
         let target = *self
             .index
             .get(key)
-            .ok_or_else(|| SourceError::user(MSG_ENTRY_NOT_FOUND))?;
+            .ok_or_else(|| SourceError::user(msg_entry_not_found()))?;
 
         if !self.solid_rar5() {
             return Ok(self

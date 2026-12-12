@@ -1,5 +1,6 @@
 //! 이미지 항목 · 소스 정보 · 공용 열거형 (C# `Models/*`).
 
+use crate::t;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -268,8 +269,8 @@ impl ImageSourceInfo {
 
     pub fn label(&self) -> &'static str {
         match self.source_type {
-            ImageSourceType::Archive => "압축 파일",
-            ImageSourceType::File => "폴더",
+            ImageSourceType::Archive => t!("common.archive"),
+            ImageSourceType::File => t!("common.folder"),
         }
     }
 }

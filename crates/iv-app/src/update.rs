@@ -4,6 +4,7 @@
 //! 확인 · 다운로드는 작업 스레드에서 하고 결과를 채널로 받는다. 설치할 준비가 되면 창을 닫고,
 //! `main` 이 이벤트 루프가 끝난 뒤(설정 저장 뒤) [`run_pending`] 으로 설치 프로그램 또는 새 실행 파일을 실행한다.
 
+use iv_core::{t, tf};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -138,9 +139,9 @@ impl Updater {
 
     pub fn kind_text(&self) -> &'static str {
         match self.kind {
-            InstallKind::Installed => "설치 버전",
-            InstallKind::Portable => "포터블",
-            InstallKind::Unsupported => "수동 설치 (자동 업데이트 미지원)",
+            InstallKind::Installed => t!("update.kind.installed"),
+            InstallKind::Portable => t!("update.kind.portable"),
+            InstallKind::Unsupported => t!("update.kind.unsupported"),
         }
     }
 
@@ -164,9 +165,9 @@ impl Updater {
         if self.kind == InstallKind::Unsupported
             || (self.state == UpdateState::Failed && self.release.is_some())
         {
-            "다운로드 페이지"
+            t!("update.download_page")
         } else {
-            "지금 업데이트"
+            t!("update.update_now")
         }
     }
 
@@ -174,27 +175,30 @@ impl Updater {
         let current = self.current_version_text();
         let available = self.available_version_text().unwrap_or_default();
         match self.state {
-            UpdateState::Checking => "새 버전을 확인하는 중…".into(),
-            UpdateState::UpToDate => format!("최신 버전입니다. ({current})"),
+            UpdateState::Checking => t!("update.checking").into(),
+            UpdateState::UpToDate => tf!("update.up_to_date", current = current),
             UpdateState::Available => {
-                format!("새 버전 {available} 을(를) 설치할 수 있습니다. (현재 {current})")
+                tf!("update.available", available = available, current = current)
             }
             UpdateState::Downloading => {
-                format!("새 버전 {available} 을(를) 받는 중… {:.0}%", self.progress)
+                tf!(
+                    "update.downloading",
+                    percent = format!("{:.0}", self.progress),
+                    available = available
+                )
             }
             UpdateState::Installing => {
                 if self.kind == InstallKind::Installed {
-                    "설치 프로그램을 실행합니다. 설치가 끝나면 ImageViewer 가 다시 시작됩니다."
-                        .into()
+                    t!("update.running_installer").into()
                 } else {
-                    "새 버전으로 다시 시작합니다.".into()
+                    t!("update.restarting").into()
                 }
             }
             UpdateState::Failed => self
                 .error
                 .clone()
-                .unwrap_or_else(|| "업데이트하지 못했습니다.".into()),
-            UpdateState::Idle => format!("현재 버전 {current}"),
+                .unwrap_or_else(|| t!("update.failed").into()),
+            UpdateState::Idle => tf!("update.current_version", current = current),
         }
     }
 
@@ -465,9 +469,9 @@ impl Updater {
         ui.horizontal(|ui| {
             download_icon(ui);
             ui.label(
-                RichText::new(format!(
-                    "새 버전 {}",
-                    self.available_version_text().unwrap_or_default()
+                RichText::new(tf!(
+                    "update.new_version_title",
+                    version = self.available_version_text().unwrap_or_default()
                 ))
                 .size(14.0)
                 .strong()
@@ -475,7 +479,7 @@ impl Updater {
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if close_button(ui)
-                    .on_hover_text("닫기 (다음에 다시 알림)")
+                    .on_hover_text(t!("update.dismiss"))
                     .clicked()
                 {
                     *clicked = Some(UpdateCommand::Dismiss);
@@ -500,8 +504,8 @@ impl Updater {
             ui.add_space(6.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
-                    .button("취소")
-                    .on_hover_text("다운로드를 멈춥니다 (나중에 다시 받을 수 있음)")
+                    .button(t!("common.cancel"))
+                    .on_hover_text(t!("update.cancel_tooltip"))
                     .clicked()
                 {
                     *clicked = Some(UpdateCommand::CancelDownload);
@@ -514,11 +518,12 @@ impl Updater {
                 if ui
                     .add(
                         egui::Button::new(
-                            RichText::new("변경 내용").color(Color32::from_rgb(0x7D, 0xB4, 0xFF)),
+                            RichText::new(t!("update.changes"))
+                                .color(Color32::from_rgb(0x7D, 0xB4, 0xFF)),
                         )
                         .frame(false),
                     )
-                    .on_hover_text("릴리스 페이지를 엽니다")
+                    .on_hover_text(t!("update.open_release_page"))
                     .clicked()
                 {
                     *clicked = Some(UpdateCommand::OpenReleasePage);
@@ -532,8 +537,8 @@ impl Updater {
                         *clicked = Some(UpdateCommand::Install);
                     }
                     if ui
-                        .button("이 버전 건너뛰기")
-                        .on_hover_text("이 버전은 다시 알리지 않습니다 (더 새 버전이 나오면 알림)")
+                        .button(t!("update.skip"))
+                        .on_hover_text(t!("update.skip_tooltip"))
                         .clicked()
                     {
                         *clicked = Some(UpdateCommand::SkipVersion);
@@ -551,7 +556,7 @@ impl Updater {
                 ui.set_max_width(ui.available_width() - 210.0);
                 ui.add(egui::Label::new(self.status_text()).wrap());
                 ui.label(
-                    RichText::new(format!("설치 방식: {}", self.kind_text()))
+                    RichText::new(tf!("update.install_kind", kind = self.kind_text()))
                         .size(11.0)
                         .weak(),
                 );
@@ -568,10 +573,10 @@ impl Updater {
                     ui.add_enabled(enabled, egui::Button::new(text).min_size(vec2(96.0, 0.0)))
                         .clicked()
                 };
-                if button(ui, "업데이트 확인", !self.is_busy()) {
+                if button(ui, t!("update.check"), !self.is_busy()) {
                     clicked = Some(UpdateCommand::CheckNow);
                 }
-                if self.is_downloading() && button(ui, "다운로드 취소", true) {
+                if self.is_downloading() && button(ui, t!("update.cancel_download"), true) {
                     clicked = Some(UpdateCommand::CancelDownload);
                 }
                 if self.can_install() && button(ui, self.install_button_text(), true) {

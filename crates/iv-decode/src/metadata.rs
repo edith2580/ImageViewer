@@ -4,6 +4,7 @@
 //! - IPTC (Photoshop APP13 의 IIM)
 //! - XMP (Dublin Core · Photoshop · XMP Rights · 별점)
 
+use iv_core::t;
 use std::collections::HashSet;
 
 use exif::{Exif, Tag};
@@ -27,21 +28,21 @@ pub(crate) struct MetaSources {
 
 fn attribute_label(name: &str) -> &str {
     match name {
-        "comment" | "Comment" => "주석",
-        "Title" => "제목",
-        "Author" => "작성자",
-        "Description" => "설명",
-        "Copyright" => "저작권",
-        "Creation Time" => "생성 일시",
-        "Software" => "소프트웨어",
-        "Source" => "원본",
-        "Disclaimer" => "고지",
-        "Warning" => "경고",
-        "label" => "레이블",
-        "caption" => "캡션",
-        "parameters" => "생성 정보",
-        "prompt" => "프롬프트",
-        "workflow" => "워크플로",
+        "comment" | "Comment" => t!("metadata.comment"),
+        "Title" => t!("metadata.title"),
+        "Author" => t!("metadata.author"),
+        "Description" => t!("metadata.description"),
+        "Copyright" => t!("metadata.copyright"),
+        "Creation Time" => t!("metadata.creation_time"),
+        "Software" => t!("metadata.software"),
+        "Source" => t!("metadata.source"),
+        "Disclaimer" => t!("metadata.disclaimer"),
+        "Warning" => t!("metadata.warning"),
+        "label" => t!("metadata.label"),
+        "caption" => t!("metadata.caption"),
+        "parameters" => t!("metadata.parameters"),
+        "prompt" => t!("metadata.prompt"),
+        "workflow" => t!("metadata.workflow"),
         other => other,
     }
 }
@@ -309,21 +310,36 @@ fn read_xmp(xml: &str, add: &mut dyn FnMut(&str, Option<String>)) {
     ) else {
         return;
     };
-    add("제목", xmp_value(&doc, DC, "title"));
-    add("헤드라인", xmp_value(&doc, PHOTOSHOP, "Headline"));
-    add("설명", xmp_value(&doc, DC, "description"));
-    add("작성자", xmp_value(&doc, DC, "creator"));
-    add("키워드", xmp_value(&doc, DC, "subject"));
-    add("저작권", xmp_value(&doc, DC, "rights"));
-    add("이용 조건", xmp_value(&doc, XMP_RIGHTS, "UsageTerms"));
-    add("출처 표기", xmp_value(&doc, PHOTOSHOP, "Credit"));
-    add("원본", xmp_value(&doc, PHOTOSHOP, "Source"));
-    add("편집 프로그램", xmp_value(&doc, XMP, "CreatorTool"));
+    add(t!("metadata.title"), xmp_value(&doc, DC, "title"));
+    add(
+        t!("metadata.headline"),
+        xmp_value(&doc, PHOTOSHOP, "Headline"),
+    );
+    add(
+        t!("metadata.description"),
+        xmp_value(&doc, DC, "description"),
+    );
+    add(t!("metadata.author"), xmp_value(&doc, DC, "creator"));
+    add(t!("metadata.keywords"), xmp_value(&doc, DC, "subject"));
+    add(t!("metadata.copyright"), xmp_value(&doc, DC, "rights"));
+    add(
+        t!("metadata.usage_terms"),
+        xmp_value(&doc, XMP_RIGHTS, "UsageTerms"),
+    );
+    add(t!("metadata.credit"), xmp_value(&doc, PHOTOSHOP, "Credit"));
+    add(t!("metadata.source"), xmp_value(&doc, PHOTOSHOP, "Source"));
+    add(
+        t!("metadata.creator_tool"),
+        xmp_value(&doc, XMP, "CreatorTool"),
+    );
     if let Some(rating) =
         xmp_value(&doc, XMP, "Rating").and_then(|r| r.trim().parse::<usize>().ok())
         && (1..=5).contains(&rating)
     {
-        add("별점", Some("★".repeat(rating) + &"☆".repeat(5 - rating)));
+        add(
+            t!("metadata.rating"),
+            Some("★".repeat(rating) + &"☆".repeat(5 - rating)),
+        );
     }
 }
 
@@ -360,17 +376,20 @@ pub(crate) fn read(
 
     // EXIF 의 설명 · 주석과 Windows 탐색기 속성
     if let Some(exif) = exif {
-        add("설명", exif_items::ascii(exif, Tag::ImageDescription));
         add(
-            "사용자 주석",
+            t!("metadata.description"),
+            exif_items::ascii(exif, Tag::ImageDescription),
+        );
+        add(
+            t!("metadata.user_comment"),
             exif_items::bytes(exif, Tag::UserComment).and_then(|b| decode_user_comment(&b)),
         );
         for (label, tag) in [
-            ("제목", XP_TITLE),
-            ("주제", XP_SUBJECT),
-            ("주석", XP_COMMENT),
-            ("작성자", XP_AUTHOR),
-            ("태그", XP_KEYWORDS),
+            (t!("metadata.title"), XP_TITLE),
+            (t!("metadata.subject"), XP_SUBJECT),
+            (t!("metadata.comment"), XP_COMMENT),
+            (t!("metadata.author"), XP_AUTHOR),
+            (t!("metadata.tags"), XP_KEYWORDS),
         ] {
             add(
                 label,
@@ -383,23 +402,26 @@ pub(crate) fn read(
     if let Some(iptc) = &sources.iptc {
         let sets = parse_iptc(iptc);
         let get = |ds: u8| sets.iter().find(|(d, _)| *d == ds).map(|(_, v)| v.as_str());
-        add("제목", get(5).map(Into::into));
-        add("헤드라인", get(105).map(Into::into));
-        add("설명", get(120).map(Into::into));
-        add("작성자", get(80).map(Into::into));
+        add(t!("metadata.title"), get(5).map(Into::into));
+        add(t!("metadata.headline"), get(105).map(Into::into));
+        add(t!("metadata.description"), get(120).map(Into::into));
+        add(t!("metadata.author"), get(80).map(Into::into));
         add(
-            "키워드",
+            t!("metadata.keywords"),
             join_distinct(
                 sets.iter()
                     .filter(|(d, _)| *d == 25)
                     .map(|(_, v)| Some(v.as_str())),
             ),
         );
-        add("저작권", get(116).map(Into::into));
-        add("출처 표기", get(110).map(Into::into));
-        add("원본", get(115).map(Into::into));
-        add("위치", join_distinct([get(92), get(90), get(95), get(101)]));
-        add("생성 날짜", get(55).map(format_iptc_date));
+        add(t!("metadata.copyright"), get(116).map(Into::into));
+        add(t!("metadata.credit"), get(110).map(Into::into));
+        add(t!("metadata.source"), get(115).map(Into::into));
+        add(
+            t!("metadata.location"),
+            join_distinct([get(92), get(90), get(95), get(101)]),
+        );
+        add(t!("metadata.date_created"), get(55).map(format_iptc_date));
     }
 
     // XMP

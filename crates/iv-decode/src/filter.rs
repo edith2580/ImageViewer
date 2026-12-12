@@ -3,6 +3,7 @@
 use image::RgbaImage;
 use iv_core::ImageFilter;
 use iv_core::settings::FilterSettings;
+use iv_core::t;
 use rayon::prelude::*;
 
 /// 이보다 작은 sigma 는 눈에 띄는 차이가 없어 건너뛴다.
@@ -10,9 +11,9 @@ pub const MIN_EFFECTIVE_SIGMA: f64 = 0.05;
 
 pub fn filter_display_name(filter: ImageFilter) -> &'static str {
     match filter {
-        ImageFilter::Smooth => "부드럽게",
-        ImageFilter::SmoothSharpen => "부드럽게 + 선명하게",
-        _ => "필터 없음",
+        ImageFilter::Smooth => t!("filter.smooth"),
+        ImageFilter::SmoothSharpen => t!("filter.smooth_sharpen"),
+        _ => t!("filter.none"),
     }
 }
 

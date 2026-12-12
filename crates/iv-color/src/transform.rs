@@ -8,6 +8,7 @@
 //!
 //! 변환기 생성은 비싸므로(LUT 프로필은 수 ms) 프로필 쌍별로 캐시하고, 큰 이미지는 여러 스레드로 나눠 변환한다.
 
+use iv_core::t;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -143,7 +144,7 @@ pub fn convert_rgba8(
     let parsed = source_icc.and_then(|icc| Profile::new_icc(icc).ok().map(|p| (icc, p)));
     let source_profile = match (&parsed, source_icc) {
         (Some((_, p)), _) => Some(source_name(describe(p))),
-        (None, Some(_)) => Some("(읽을 수 없는 프로필)".to_owned()),
+        (None, Some(_)) => Some(t!("color.unreadable_profile").to_owned()),
         (None, None) => None,
     };
 
@@ -206,7 +207,7 @@ fn source_name(description: Option<String>) -> String {
     description
         .map(|d| d.trim().to_owned())
         .filter(|d| !d.is_empty())
-        .unwrap_or_else(|| "(이름 없는 프로필)".to_owned())
+        .unwrap_or_else(|| t!("color.unnamed_profile").to_owned())
 }
 
 /// CMYK 8bit(픽셀당 4바이트)를 출력 색 공간의 RGBA 8bit 로 바꾼다.
@@ -295,7 +296,7 @@ pub fn cmyk_to_rgba8(
     (
         rgba,
         ColorOutcome {
-            source_profile: icc.map(|_| "(읽을 수 없는 프로필)".to_owned()),
+            source_profile: icc.map(|_| t!("color.unreadable_profile").to_owned()),
             converted,
         },
     )

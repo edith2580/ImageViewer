@@ -48,6 +48,9 @@ pub struct ViewerSettings {
     pub limits: LimitSettings,
     #[serde(deserialize_with = "null_as_default")]
     pub update: UpdateSettings,
+    /// 화면 언어 코드 (언어 파일의 `meta.code`). 비어 있으면 시스템 언어.
+    #[serde(deserialize_with = "null_as_default")]
+    pub language: String,
 }
 
 impl ViewerSettings {

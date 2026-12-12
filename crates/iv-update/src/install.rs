@@ -9,6 +9,7 @@
 //!
 //! 설치 프로그램 · 레지스트리 키 · 인수는 C# 판과 같다 (두 판이 서로의 설치본을 업데이트할 수 있다).
 
+use iv_core::{t, tf};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -81,11 +82,8 @@ fn read_install_location() -> Option<String> {
 /// 설치 파일을 내려받을 위치 (`%TEMP%\ImageViewer-update\파일명`).
 pub fn installer_download_path(asset_name: &str) -> Result<PathBuf, UpdateError> {
     let dir = std::env::temp_dir().join("ImageViewer-update");
-    std::fs::create_dir_all(&dir).map_err(|e| {
-        UpdateError(format!(
-            "업데이트 파일을 저장할 폴더를 만들지 못했습니다.\n{e}"
-        ))
-    })?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| UpdateError(tf!("update.error.create_folder", error = e)))?;
     let name = Path::new(asset_name)
         .file_name()
         .map(|n| n.to_owned())
@@ -101,9 +99,7 @@ pub fn portable_download_path(exe_path: &Path) -> Result<PathBuf, UpdateError> {
     let _ = std::fs::remove_file(&probe);
     if !writable {
         let dir = exe_path.parent().unwrap_or(Path::new("")).display();
-        return Err(UpdateError(format!(
-            "실행 파일이 있는 폴더에 쓸 수 없어 자동으로 업데이트할 수 없습니다.\n{dir}"
-        )));
+        return Err(UpdateError(tf!("update.error.not_writable", folder = dir)));
     }
     Ok(target)
 }
@@ -149,15 +145,12 @@ pub fn swap_portable(exe_path: &Path, new_exe_path: &Path) -> Result<(), UpdateE
     })();
     if let Err(e) = step1 {
         log::warn!("실행 파일 이름 바꾸기 실패: {e}");
-        return Err(UpdateError(
-            "실행 파일을 바꾸지 못했습니다. 같은 ImageViewer 가 여러 개 실행 중이면 모두 닫고 다시 시도해 주세요."
-                .into(),
-        ));
+        return Err(UpdateError(t!("update.error.replace_exe").into()));
     }
     if let Err(e) = std::fs::rename(new_exe_path, exe_path) {
         log::warn!("새 실행 파일로 바꾸기 실패: {e}");
         let _ = std::fs::rename(&old, exe_path); // 되돌리기
-        return Err(UpdateError("새 실행 파일로 바꾸지 못했습니다.".into()));
+        return Err(UpdateError(t!("update.error.swap_exe").into()));
     }
     #[cfg(unix)]
     {

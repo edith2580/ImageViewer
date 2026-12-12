@@ -5,6 +5,7 @@
 //! 키보드: ← / → 로 "예" / "아니오" 를 고르고 Enter · Space 로 고른 버튼을 누른다. Esc 는 "아니오"(닫기).
 //! 닫는 키는 손을 뗄 때 실행해 키 반복이 메인 창으로 새지 않게 한다 (C# 판과 같음).
 
+use iv_core::t;
 use std::path::PathBuf;
 
 use egui::{Align, Color32, Context, Event, Id, Key, Layout, Modal, RichText, Stroke, vec2};
@@ -55,7 +56,11 @@ impl MessageBox {
     /// 그린다. 닫히면 Some(예 · 확인이면 true).
     pub fn show(&mut self, ctx: &Context) -> Option<bool> {
         let mut result = self.handle_keys(ctx);
-        let primary = if self.yes_no { "예" } else { "확인" };
+        let primary = if self.yes_no {
+            t!("common.yes")
+        } else {
+            t!("common.ok")
+        };
         Modal::new(Id::unique("message_box"))
             .frame(
                 egui::Frame::popup(&ctx.global_style())
@@ -72,7 +77,7 @@ impl MessageBox {
                 ui.add(egui::Label::new(RichText::new(&self.text).color(color)).wrap());
                 ui.add_space(14.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if self.yes_no && self.button(ui, "아니오", self.focus_no) {
+                    if self.yes_no && self.button(ui, t!("common.no"), self.focus_no) {
                         result = Some(false);
                     }
                     if self.button(ui, primary, !self.focus_no) {

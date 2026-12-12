@@ -1,6 +1,8 @@
 //! 뷰어 상태와 동작 (C# `MainViewModel`): 소스 열기, 디코딩 · 렌더링 작업, 탐색, 확대 · 이동, 코믹 뷰어,
 //! 슬라이드쇼, 미리 읽기, 썸네일, 삭제. 무거운 작업은 작업 스레드에서 하고 결과를 채널로 받는다.
 
+use iv_core::i18n::{self, LanguagePack};
+use iv_core::{t, tf};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -164,6 +166,8 @@ pub struct Viewer {
     prefetch_cancel: CancelToken,
     upgrading_key: Option<String>,
     pub info_items: Vec<MetadataItem>,
+    /// 고를 수 있는 언어 (내장 + 언어 폴더). 이름 순서.
+    pub languages: Vec<LanguagePack>,
     /// 정보 패널이 아직 이전 이미지의 내용인지. 새 이미지를 읽는 동안 잠깐은 그대로 두어 깜빡이지 않게 한다.
     info_stale: bool,
 
@@ -226,7 +230,7 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    pub fn new(ctx: Context, store: SettingsStore) -> Self {
+    pub fn new(ctx: Context, store: SettingsStore, languages: Vec<LanguagePack>) -> Self {
         let settings = store.current().clone();
         let color = Arc::new(ColorManager::new());
         color.set_mode(settings.display.color_mode);
@@ -267,6 +271,7 @@ impl Viewer {
             prefetch_cancel: CancelToken::new(),
             upgrading_key: None,
             info_items: Vec::new(),
+            languages,
             info_stale: false,
             shown: None,
             requested: None,
@@ -396,7 +401,7 @@ impl Viewer {
                     .unwrap_or_else(|| path.display().to_string());
                 log::warn!("열지 못했습니다: {}: {message}", path.display());
                 self.notices
-                    .push(format!("열 수 없습니다.\n\n{name}\n{message}"));
+                    .push(tf!("viewer.cannot_open", name = name, message = message));
                 return;
             }
         };
@@ -423,7 +428,7 @@ impl Viewer {
         self.slideshow.reset_order();
 
         let count = images.len();
-        let label = source.info().label();
+        let empty = no_images_message(source.info().source_type);
         self.source = Some(source);
         self.refresh_watcher();
         self.images = Arc::new(images);
@@ -435,7 +440,7 @@ impl Viewer {
         self.last_direction = 1;
 
         if count == 0 {
-            self.message = Some(format!("이 {label}에는 표시할 이미지가 없습니다."));
+            self.message = Some(empty.to_owned());
             self.update_title();
             return;
         }
@@ -590,10 +595,10 @@ impl Viewer {
             self.stop_slideshow(false);
             self.cancel_work();
             self.clear_current();
-            let label = source.info().label();
-            self.message = Some(format!("이 {label}에는 표시할 이미지가 없습니다."));
+            let empty = no_images_message(source.info().source_type);
+            self.message = Some(empty.to_owned());
             self.update_title();
-            self.show_osd(message.unwrap_or_else(|| "폴더에 이미지가 없습니다.".to_owned()));
+            self.show_osd(message.unwrap_or_else(|| t!("osd.no_images_in_folder").to_owned()));
             return;
         }
         self.message = None;
@@ -609,10 +614,10 @@ impl Viewer {
         }
 
         let summary = match count as i64 - old_count as i64 {
-            d if d > 0 => format!("폴더 변경: 이미지 {d}개 추가 (총 {}개)", group(count)),
-            d if d < 0 => format!("폴더 변경: 이미지 {}개 제거 (총 {}개)", -d, group(count)),
-            _ if current_modified => "현재 이미지가 변경되어 다시 읽었습니다.".to_owned(),
-            _ => format!("폴더 변경 반영 (총 {}개)", group(count)),
+            d if d > 0 => tf!("osd.folder_added", total = group(count), count = d),
+            d if d < 0 => tf!("osd.folder_removed", count = -d, total = group(count)),
+            _ if current_modified => t!("osd.current_image_reloaded").to_owned(),
+            _ => tf!("osd.folder_changed", total = group(count)),
         };
         self.show_osd(message.unwrap_or(summary));
     }
@@ -1211,9 +1216,10 @@ impl Viewer {
                     .map(|i| i.name.clone())
                     .unwrap_or_default();
                 log::warn!("표시용 변환 실패: {name}: {}", e.message());
-                self.error = Some(format!(
-                    "{name}\n\n이미지를 표시용으로 변환하지 못했습니다. ({})",
-                    e.message()
+                self.error = Some(tf!(
+                    "viewer.render_failed",
+                    message = e.message(),
+                    name = name
                 ));
             }
         }
@@ -1481,7 +1487,7 @@ impl Viewer {
 
     pub fn set_filter(&mut self, filter: ImageFilter) {
         self.settings_mut().display.filter = filter;
-        self.show_osd(format!("필터: {}", info::filter_name(filter)));
+        self.show_osd(tf!("osd.filter", name = info::filter_name(filter)));
     }
 
     pub fn apply_transform(&mut self, f: fn(ImageTransform) -> ImageTransform) {
@@ -1549,10 +1555,10 @@ impl Viewer {
             let target = self
                 .current_index()
                 .and_then(|i| comic::next_spread_start(&self.spreads, i, wrap));
-            self.navigate(target, 1, "마지막 페이지입니다.");
+            self.navigate(target, 1, t!("osd.last_page"));
         } else {
             let target = self.nav.next();
-            self.navigate(target, 1, "마지막 이미지입니다.");
+            self.navigate(target, 1, t!("osd.last_image"));
         }
     }
 
@@ -1562,10 +1568,10 @@ impl Viewer {
             let target = self
                 .current_index()
                 .and_then(|i| comic::previous_spread_start(&self.spreads, i, wrap));
-            self.navigate(target, -1, "첫 번째 페이지입니다.");
+            self.navigate(target, -1, t!("osd.first_page"));
         } else {
             let target = self.nav.previous();
-            self.navigate(target, -1, "첫 번째 이미지입니다.");
+            self.navigate(target, -1, t!("osd.first_image"));
         }
     }
 
@@ -1590,7 +1596,7 @@ impl Viewer {
                     self.page = d.page_index + 1;
                     self.load_current(false);
                 } else {
-                    self.show_osd("마지막 페이지입니다.");
+                    self.show_osd(t!("osd.last_page"));
                 }
             }
             _ => self.next(),
@@ -1604,7 +1610,7 @@ impl Viewer {
                     self.page = d.page_index - 1;
                     self.load_current(false);
                 } else {
-                    self.show_osd("첫 페이지입니다.");
+                    self.show_osd(t!("osd.first_page_short"));
                 }
             }
             _ => self.previous(),
@@ -1622,14 +1628,12 @@ impl Viewer {
                 self.open_path(path);
             }
             None => {
-                let kind = match info.source_type {
-                    ImageSourceType::Archive => "압축 파일",
-                    ImageSourceType::File => "폴더",
-                };
-                self.show_osd(if direction < 0 {
-                    format!("이전 {kind}이(가) 없습니다.")
-                } else {
-                    format!("다음 {kind}이(가) 없습니다.")
+                let archive = info.source_type == ImageSourceType::Archive;
+                self.show_osd(match (direction < 0, archive) {
+                    (true, true) => t!("osd.no_previous_archive"),
+                    (false, true) => t!("osd.no_next_archive"),
+                    (true, false) => t!("osd.no_previous_folder"),
+                    (false, false) => t!("osd.no_next_folder"),
                 });
             }
         }
@@ -1644,9 +1648,9 @@ impl Viewer {
         self.settings_mut().display.comic_mode = on;
         let direction = info::comic_direction_text(self.settings().display.comic_direction);
         self.show_osd(if on {
-            format!("코믹 뷰어 켜기 ({direction})")
+            tf!("osd.comic_on", direction = direction)
         } else {
-            "코믹 뷰어 끄기".to_owned()
+            t!("osd.comic_off").to_owned()
         });
         self.zoom = 1.0;
         if let Some(index) = self.current_index() {
@@ -1667,13 +1671,16 @@ impl Viewer {
             ComicReadingDirection::RightToLeft => ComicReadingDirection::LeftToRight,
         };
         self.settings_mut().display.comic_direction = next;
-        self.show_osd(format!("코믹 방향: {}", info::comic_direction_text(next)));
+        self.show_osd(tf!(
+            "osd.comic_direction",
+            direction = info::comic_direction_text(next)
+        ));
         self.update_title();
     }
 
     pub fn toggle_comic_blank_page(&mut self) {
         if !self.is_comic() {
-            self.show_osd("코믹 뷰어에서만 빈 페이지를 추가할 수 있습니다.");
+            self.show_osd(t!("osd.blank_page_comic_only"));
             return;
         }
         let Some(spread) = self
@@ -1683,17 +1690,17 @@ impl Viewer {
             return;
         };
         if spread.is_wide_single {
-            self.show_osd("양면 이미지에는 빈 페이지를 넣을 수 없습니다.");
+            self.show_osd(t!("osd.blank_page_wide"));
             return;
         }
         let message = if self.blanks.remove(&spread.first) {
-            format!("{}p 뒤 빈 페이지 제거", spread.first + 1)
+            tf!("osd.blank_page_removed", page = spread.first + 1)
         } else if spread.second.is_none() {
-            self.show_osd("2페이지가 함께 표시된 화면에서만 빈 페이지를 넣을 수 있습니다.");
+            self.show_osd(t!("osd.blank_page_two_pages_only"));
             return;
         } else {
             self.blanks.insert(spread.first);
-            format!("{}p 뒤에 빈 페이지 삽입", spread.first + 1)
+            tf!("osd.blank_page_inserted", page = spread.first + 1)
         };
         self.rebuild_spreads();
         self.nav.move_to(spread.first);
@@ -1719,14 +1726,14 @@ impl Viewer {
         } else if self.images.len() > 1 {
             self.slideshow_playing = true;
             self.restart_slideshow_timer();
-            self.show_osd(format!(
-                "슬라이드쇼 시작 ({}초 · {})",
-                self.settings().slideshow.interval_seconds,
-                slideshow_mode_name(self.settings().slideshow.mode)
+            self.show_osd(tf!(
+                "osd.slideshow_started",
+                seconds = self.settings().slideshow.interval_seconds,
+                mode = slideshow_mode_name(self.settings().slideshow.mode)
             ));
             self.start_prefetch();
         } else {
-            self.show_osd("슬라이드쇼를 재생할 이미지가 없습니다.");
+            self.show_osd(t!("osd.slideshow_no_images"));
         }
     }
 
@@ -1734,7 +1741,7 @@ impl Viewer {
         if self.slideshow_playing {
             self.slideshow_playing = false;
             if notify {
-                self.show_osd("슬라이드쇼 정지");
+                self.show_osd(t!("osd.slideshow_stopped"));
             }
         }
     }
@@ -1763,7 +1770,7 @@ impl Viewer {
 
     pub fn set_slideshow_transition(&mut self, t: SlideTransition) {
         self.settings_mut().slideshow.transition = t;
-        self.show_osd(format!("전환 효과: {}", transition::transition_name(t)));
+        self.show_osd(tf!("osd.transition", name = transition::transition_name(t)));
     }
 
     pub fn set_slideshow_transition_ms(&mut self, ms: i32) {
@@ -1864,7 +1871,7 @@ impl Viewer {
             }
             None => {
                 self.slideshow_playing = false;
-                self.show_osd("슬라이드쇼가 끝났습니다.");
+                self.show_osd(t!("osd.slideshow_finished"));
             }
         }
     }
@@ -2113,7 +2120,10 @@ impl Viewer {
     pub fn set_color_mode(&mut self, mode: iv_core::ColorManagementMode) {
         self.settings_mut().display.color_mode = mode;
         let changed = self.color.set_mode(mode);
-        self.show_osd(format!("색 관리: {}", info::color_mode_name(mode)));
+        self.show_osd(tf!(
+            "osd.color_management",
+            name = info::color_mode_name(mode)
+        ));
         if changed {
             self.on_color_changed();
         } else {
@@ -2122,9 +2132,48 @@ impl Viewer {
     }
 
     /// 설정 창에서 바뀐 값을 반영한다.
+    /// 설정의 언어(`""` = 시스템 언어)가 가리키는 언어.
+    pub fn resolved_language(&self) -> &LanguagePack {
+        i18n::resolve(
+            &self.settings().language,
+            &self.languages,
+            i18n::system_locales(),
+        )
+    }
+
+    /// 시스템 언어를 골랐을 때 쓰일 언어.
+    pub fn system_language(&self) -> &LanguagePack {
+        i18n::resolve("", &self.languages, i18n::system_locales())
+    }
+
+    /// 화면 언어를 바꾸고 저장한다 (`""` = 시스템 언어).
+    pub fn set_language(&mut self, code: String) {
+        if self.settings().language == code {
+            return;
+        }
+        self.settings_mut().language = code;
+        self.apply_language();
+        if let Err(e) = self.store.save() {
+            self.show_osd(tf!("osd.settings_save_failed", error = e));
+        }
+    }
+
+    /// 설정의 언어를 적용하고 이미 만들어 둔 문구(정보 패널 등)를 새로 만든다.
+    fn apply_language(&mut self) {
+        let pack = self.resolved_language().clone();
+        i18n::set_language(&pack);
+        log::info!("언어 변경: {}", pack.meta.code);
+        self.refresh_info();
+        self.osd = None;
+        self.ctx.request_repaint();
+    }
+
     pub fn apply_settings(&mut self, new: ViewerSettings) {
         let old = self.settings().clone();
         *self.settings_mut() = new.clone();
+        if old.language != new.language {
+            self.apply_language();
+        }
         self.nav.wrap_around = new.navigation.wrap_around;
         self.slideshow.repeat = new.slideshow.repeat;
         if old.filter != new.filter {
@@ -2146,7 +2195,7 @@ impl Viewer {
             self.refresh_watcher();
         }
         if let Err(e) = self.store.save() {
-            self.show_osd(format!("설정을 저장하지 못했습니다: {e}"));
+            self.show_osd(tf!("osd.settings_save_failed", error = e));
         }
     }
 
@@ -2169,7 +2218,7 @@ impl Viewer {
             return;
         };
         if !self.can_delete() {
-            self.show_osd("압축 파일 안의 이미지는 삭제할 수 없습니다.");
+            self.show_osd(t!("osd.cannot_delete_in_archive"));
             return;
         }
         self.pending_confirm = Some(PendingConfirm::Delete {
@@ -2187,10 +2236,10 @@ impl Viewer {
         if let Err(e) = trash::delete(path) {
             log::warn!("휴지통으로 옮기지 못했습니다: {}: {e}", path.display());
             self.notices
-                .push(format!("파일을 삭제하지 못했습니다.\n\n{}\n{e}", info.name));
+                .push(tf!("viewer.delete_failed", name = info.name, error = e));
             return;
         }
-        self.refresh_source(Some(format!("휴지통으로 옮겼습니다: {}", info.name)));
+        self.refresh_source(Some(tf!("osd.moved_to_trash", name = info.name)));
     }
 }
 
@@ -2224,11 +2273,19 @@ pub fn max_pixels(settings: &ViewerSettings) -> u64 {
 
 pub fn slideshow_mode_name(mode: SlideShowMode) -> &'static str {
     match mode {
-        SlideShowMode::Sequential => "순차 재생",
-        SlideShowMode::Random => "랜덤 재생",
+        SlideShowMode::Sequential => t!("slideshow_mode.sequential"),
+        SlideShowMode::Random => t!("slideshow_mode.random"),
     }
 }
 
 fn tracing_error(message: &str) {
     log::warn!("애니메이션 재생 실패: {message}");
+}
+
+/// 열었지만 이미지가 없는 폴더 · 압축 파일 안내.
+fn no_images_message(source_type: ImageSourceType) -> &'static str {
+    match source_type {
+        ImageSourceType::Archive => t!("viewer.no_images_in_archive"),
+        ImageSourceType::File => t!("viewer.no_images_in_folder"),
+    }
 }

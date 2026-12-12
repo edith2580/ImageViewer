@@ -1,6 +1,7 @@
 //! 메인 창 (C# `MainWindow`): 상단 메뉴 바, 이미지 영역, 하단 바(썸네일), 정보 패널 · OSD 등 겹쳐 그리는 요소,
 //! 키보드 · 마우스 입력.
 
+use iv_core::{t, tf};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -10,6 +11,7 @@ use egui::{
     Margin, PointerButton, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions,
     TextureWrapMode, Ui, Vec2, ViewportCommand, pos2, vec2,
 };
+use iv_core::i18n::LanguagePack;
 use iv_core::settings::SettingsStore;
 use iv_core::transform::ImageTransform;
 use iv_core::{
@@ -18,7 +20,7 @@ use iv_core::{
 };
 use iv_shell::ShellIntegration;
 
-use crate::dialogs::{self, Dialog};
+use crate::dialogs::{self, Dialog, language_tooltip};
 use crate::icons::{Icon, Icons, MENU_ICON_COLOR, MENU_ICON_SIZE};
 use crate::info;
 use crate::keyboard::{self, DeferredDialogAction, KeyUpActionGate, Mods, ShortcutAction, TopMenu};
@@ -102,12 +104,19 @@ impl App {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         store: SettingsStore,
+        languages: Vec<LanguagePack>,
         start_path: Option<PathBuf>,
         start_error: Option<String>,
     ) -> Self {
         let ctx = cc.egui_ctx.clone();
         let store_update = store.current().update.clone();
-        platform::install_fonts(&ctx);
+        // 언어 파일 문구와 언어 이름(목록에 보이는)을 그릴 글꼴을 준비한다.
+        let font_text: String = languages
+            .iter()
+            .flat_map(|p| std::iter::once(&p.meta.name).chain(p.strings.values()))
+            .map(String::as_str)
+            .collect();
+        platform::install_fonts(&ctx, &font_text);
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         ctx.set_theme(egui::Theme::Dark);
         ctx.all_styles_mut(apply_style);
@@ -115,7 +124,7 @@ impl App {
         let is_mac = platform::is_mac();
         let saved_settings = store.current().clone();
         Self {
-            v: Viewer::new(ctx.clone(), store),
+            v: Viewer::new(ctx.clone(), store, languages),
             gate: KeyUpActionGate::default(),
             keys: Vec::new(),
             deferred: None,
@@ -218,9 +227,9 @@ impl App {
                 v.settings_mut().display.top_bar_pinned = pin;
                 v.settings_mut().display.bottom_bar_pinned = pin;
                 v.show_osd(if pin {
-                    "상단 · 하단 바 고정"
+                    t!("menu.view.pin_bars")
                 } else {
-                    "상단 · 하단 바 고정 해제 (마우스를 위 / 아래 가장자리에 올리면 표시)"
+                    t!("bar.unpin_bars_osd")
                 });
             }
             A::Previous => v.previous(),
@@ -292,16 +301,18 @@ impl App {
                 let mut extensions: Vec<&str> = iv_core::format::SUPPORTED_EXTENSIONS.to_vec();
                 extensions.extend_from_slice(iv_core::format::ARCHIVE_EXTENSIONS);
                 let picked = rfd::FileDialog::new()
-                    .set_title("이미지 또는 압축 파일 열기")
-                    .add_filter("이미지 · 압축 파일", &extensions)
-                    .add_filter("모든 파일", &["*"])
+                    .set_title(t!("dialog.open.title"))
+                    .add_filter(t!("dialog.open.images_and_archives"), &extensions)
+                    .add_filter(t!("dialog.open.all_files"), &["*"])
                     .pick_file();
                 if let Some(path) = picked {
                     self.v.open_path(path);
                 }
             }
             DeferredDialogAction::OpenFolder => {
-                if let Some(path) = rfd::FileDialog::new().set_title("폴더 열기").pick_folder()
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title(t!("shortcuts.open_folder"))
+                    .pick_folder()
                 {
                     self.v.open_path(path);
                 }
@@ -329,8 +340,10 @@ impl App {
             }
             ShellAction::Unregister => {
                 if let Err(e) = self.shell.unregister() {
-                    self.messages
-                        .push_back(MessageBox::error(format!("연동 제거에 실패했습니다.\n{e}")));
+                    self.messages.push_back(MessageBox::error(tf!(
+                        "app.remove_integration_failed",
+                        error = e
+                    )));
                 }
                 self.update_shell_state();
             }
@@ -351,8 +364,9 @@ impl App {
 
     fn open_default_apps(&mut self) {
         if let Err(e) = self.shell.open_default_apps_settings() {
-            self.messages.push_back(MessageBox::error(format!(
-                "Windows 기본 앱 설정을 열지 못했습니다.\n{e}"
+            self.messages.push_back(MessageBox::error(tf!(
+                "app.open_default_apps_failed",
+                error = e
             )));
         }
     }
@@ -390,15 +404,18 @@ impl App {
             MessageAction::Delete { path, info } => self.v.delete_confirmed(&path, &info),
             MessageAction::RegisterShell => {
                 if let Err(e) = self.shell.register() {
-                    self.messages
-                        .push_back(MessageBox::error(format!("연동 등록에 실패했습니다.\n{e}")));
+                    self.messages.push_back(MessageBox::error(tf!(
+                        "app.register_integration_failed",
+                        error = e
+                    )));
                 }
                 self.update_shell_state();
             }
             MessageAction::RegisterDefaultApp => match self.shell.register_default_app() {
                 Ok(()) => self.open_default_apps(),
-                Err(e) => self.messages.push_back(MessageBox::error(format!(
-                    "기본 앱 목록에 등록하지 못했습니다.\n{e}"
+                Err(e) => self.messages.push_back(MessageBox::error(tf!(
+                    "app.register_default_apps_failed",
+                    error = e
                 ))),
             },
         }
@@ -414,11 +431,11 @@ impl App {
                     .parent()
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
-                let text = format!(
-                    "이 파일을 휴지통으로 옮길까요?\n\n{}\n{} · {}",
-                    info.name,
-                    iv_core::file_size::format(info.size as i64),
-                    folder
+                let text = tf!(
+                    "app.confirm_trash",
+                    name = info.name,
+                    size = iv_core::file_size::format(info.size as i64),
+                    date = folder
                 );
                 self.messages.push_back(MessageBox::confirm(
                     text,
@@ -613,7 +630,8 @@ impl App {
 
         let fg = self.foreground_color();
         if let Some(message) = self.v.message.clone().or_else(|| {
-            (self.v.source.is_none() && !self.v.opening).then(|| info::PLACEHOLDER_TEXT.to_owned())
+            (self.v.source.is_none() && !self.v.opening)
+                .then(|| info::placeholder_text().to_owned())
         }) {
             painter.text(
                 rect.center(),
@@ -840,34 +858,37 @@ impl App {
             ui.spacing_mut().item_spacing.x = 2.0;
             let r = ui
                 .menu_button(
-                    self.menu_title(&ctx, Icon::FolderOpen, "파일", 'F'),
+                    self.menu_title(&ctx, Icon::FolderOpen, t!("menu.file"), 'F'),
                     |ui| self.file_menu(ui),
                 )
                 .response;
             open_if(&ctx, &r, open == Some(TopMenu::File));
             let r = ui
-                .menu_button(self.menu_title(&ctx, Icon::View, "보기", 'V'), |ui| {
-                    self.view_menu(ui)
-                })
+                .menu_button(
+                    self.menu_title(&ctx, Icon::View, t!("menu.view"), 'V'),
+                    |ui| self.view_menu(ui),
+                )
                 .response;
             open_if(&ctx, &r, open == Some(TopMenu::View));
             let r = ui
-                .menu_button(self.menu_title(&ctx, Icon::Filter, "필터", 'T'), |ui| {
-                    self.filter_menu(ui)
-                })
+                .menu_button(
+                    self.menu_title(&ctx, Icon::Filter, t!("menu.filter"), 'T'),
+                    |ui| self.filter_menu(ui),
+                )
                 .response;
             open_if(&ctx, &r, open == Some(TopMenu::Filter));
             let r = ui
                 .menu_button(
-                    self.menu_title(&ctx, Icon::Slideshow, "슬라이드쇼", 'S'),
+                    self.menu_title(&ctx, Icon::Slideshow, t!("menu.slideshow"), 'S'),
                     |ui| self.slideshow_menu(ui),
                 )
                 .response;
             open_if(&ctx, &r, open == Some(TopMenu::SlideShow));
             let r = ui
-                .menu_button(self.menu_title(&ctx, Icon::Settings, "설정", 'O'), |ui| {
-                    self.settings_menu(ui)
-                })
+                .menu_button(
+                    self.menu_title(&ctx, Icon::Settings, t!("menu.settings"), 'O'),
+                    |ui| self.settings_menu(ui),
+                )
                 .response;
             open_if(&ctx, &r, open == Some(TopMenu::Settings));
 
@@ -886,35 +907,41 @@ impl App {
     fn file_menu(&mut self, ui: &mut Ui) {
         menu::body(ui, MENU_WIDTH);
         let k = &mut self.menu_keys;
-        if k.item(ui, "파일 열기...", 'O', "Ctrl+O") {
+        if k.item(ui, t!("menu.file.open_file"), 'O', "Ctrl+O") {
             self.deferred = Some(DeferredDialogAction::OpenFile);
         }
-        if k.item(ui, "폴더 열기...", 'D', "Ctrl+Shift+O") {
+        if k.item(ui, t!("menu.file.open_folder"), 'D', "Ctrl+Shift+O") {
             self.deferred = Some(DeferredDialogAction::OpenFolder);
         }
         ui.separator();
         if k.item_enabled(
             ui,
             !self.v.images.is_empty(),
-            "이미지 목록...",
+            t!("menu.file.image_list"),
             'L',
             "Enter",
         ) {
             self.deferred = Some(DeferredDialogAction::OpenImageList);
         }
-        if k.item_enabled(ui, self.v.can_delete(), "휴지통으로 이동", 'R', "Del") {
+        if k.item_enabled(
+            ui,
+            self.v.can_delete(),
+            t!("menu.file.move_to_trash"),
+            'R',
+            "Del",
+        ) {
             self.deferred = Some(DeferredDialogAction::DeleteFile);
         }
         ui.separator();
         let has_source = self.v.source.is_some();
-        if k.item_enabled(ui, has_source, "이전 폴더 · 압축 파일", 'P', "[") {
+        if k.item_enabled(ui, has_source, t!("menu.file.previous_source"), 'P', "[") {
             self.v.open_adjacent_source(-1);
         }
-        if k.item_enabled(ui, has_source, "다음 폴더 · 압축 파일", 'N', "]") {
+        if k.item_enabled(ui, has_source, t!("menu.file.next_source"), 'N', "]") {
             self.v.open_adjacent_source(1);
         }
         ui.separator();
-        if k.item(ui, "종료", 'X', "Esc") {
+        if k.item(ui, t!("menu.file.exit"), 'X', "Esc") {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }
     }
@@ -926,100 +953,128 @@ impl App {
         let k = &mut self.menu_keys;
         let mode = self.v.settings().display.mode;
         for (m, label, access, key) in [
-            (DisplayMode::Original, "원본 크기", 'O', "0"),
-            (DisplayMode::FitWidth, "너비 맞춤", 'W', "7"),
-            (DisplayMode::FitHeight, "높이 맞춤", 'H', "8"),
-            (DisplayMode::Fill, "화면 맞춤", 'F', "9"),
+            (DisplayMode::Original, t!("display_mode.original"), 'O', "0"),
+            (
+                DisplayMode::FitWidth,
+                t!("display_mode.fit_width"),
+                'W',
+                "7",
+            ),
+            (
+                DisplayMode::FitHeight,
+                t!("display_mode.fit_height"),
+                'H',
+                "8",
+            ),
+            (DisplayMode::Fill, t!("display_mode.fill"), 'F', "9"),
         ] {
             if k.selectable(ui, mode == m, label, access, key) {
                 self.v.set_display_mode(m);
             }
         }
         ui.separator();
-        if k.item(ui, "확대", 'I', "+") {
+        if k.item(ui, t!("menu.view.zoom_in"), 'I', "+") {
             self.v.zoom_step(true, None);
         }
-        if k.item(ui, "축소", 'U', "-") {
+        if k.item(ui, t!("menu.view.zoom_out"), 'U', "-") {
             self.v.zoom_step(false, None);
         }
-        if k.item(ui, "배율 초기화", 'R', reset_zoom) {
+        if k.item(ui, t!("menu.view.reset_zoom"), 'R', reset_zoom) {
             self.v.zoom_reset();
         }
         ui.separator();
-        if k.item(ui, "오른쪽으로 회전", 'G', "R") {
+        if k.item(ui, t!("menu.view.rotate_right"), 'G', "R") {
             self.v.apply_transform(ImageTransform::rotate_clockwise);
         }
-        if k.item(ui, "왼쪽으로 회전", 'L', "L") {
+        if k.item(ui, t!("menu.view.rotate_left"), 'L', "L") {
             self.v
                 .apply_transform(ImageTransform::rotate_counter_clockwise);
         }
-        if k.item(ui, "좌우 반전", 'Z', "H") {
+        if k.item(ui, t!("menu.view.flip_horizontal"), 'Z', "H") {
             self.v.apply_transform(ImageTransform::flip_horizontally);
         }
-        if k.item(ui, "상하 반전", 'V', "V") {
+        if k.item(ui, t!("menu.view.flip_vertical"), 'V', "V") {
             self.v.apply_transform(ImageTransform::flip_vertically);
         }
         ui.separator();
         let comic = self.v.is_comic();
-        if k.selectable(ui, comic, "코믹 뷰어 (2페이지)", 'C', "C") {
+        if k.selectable(ui, comic, t!("menu.view.comic"), 'C', "C") {
             self.v.toggle_comic_mode();
         }
-        if k.item(ui, "코믹 페이지 방향 전환", 'D', "D") {
+        if k.item(ui, t!("menu.view.comic_direction"), 'D', "D") {
             self.v.toggle_comic_direction();
         }
-        if k.item_enabled(ui, comic, "빈 페이지 넣기 · 빼기", 'B', "B") {
+        if k.item_enabled(ui, comic, t!("menu.view.blank_page"), 'B', "B") {
             self.v.toggle_comic_blank_page();
         }
         ui.separator();
         let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-        if k.selectable(ui, fullscreen, "전체 화면", 'S', "Alt+Enter") {
+        if k.selectable(ui, fullscreen, t!("menu.view.fullscreen"), 'S', "Alt+Enter") {
             toggle_fullscreen(&ctx);
         }
         let d = self.v.settings().display.clone();
         let mut info_visible = d.info_panel_visible;
-        if k.check(ui, &mut info_visible, "정보 패널", 'N', "Tab") {
+        if k.check(
+            ui,
+            &mut info_visible,
+            t!("menu.view.info_panel"),
+            'N',
+            "Tab",
+        ) {
             self.v.settings_mut().display.info_panel_visible = info_visible;
         }
         let mut both = d.top_bar_pinned && d.bottom_bar_pinned;
-        if k.check(ui, &mut both, "상단 · 하단 바 고정", 'M', "백틱") {
+        if k.check(
+            ui,
+            &mut both,
+            t!("menu.view.pin_bars"),
+            'M',
+            t!("keys.backtick"),
+        ) {
             self.v.settings_mut().display.top_bar_pinned = both;
             self.v.settings_mut().display.bottom_bar_pinned = both;
         }
         let mut top = d.top_bar_pinned;
-        if k.check(ui, &mut top, "상단 바 고정", 'A', "") {
+        if k.check(ui, &mut top, t!("menu.view.pin_top_bar"), 'A', "") {
             self.v.settings_mut().display.top_bar_pinned = top;
         }
         let mut bottom = d.bottom_bar_pinned;
-        if k.check(ui, &mut bottom, "하단 바 고정", 'P', "") {
+        if k.check(ui, &mut bottom, t!("menu.view.pin_bottom_bar"), 'P', "") {
             self.v.settings_mut().display.bottom_bar_pinned = bottom;
         }
         let mut thumbs = self.v.settings().thumbnail.visible;
-        if k.check(ui, &mut thumbs, "썸네일 목록", 'T', "") {
+        if k.check(ui, &mut thumbs, t!("menu.view.thumbnails"), 'T', "") {
             self.v.settings_mut().thumbnail.visible = thumbs;
         }
         let mut play = d.play_animations;
-        if k.check(ui, &mut play, "애니메이션 재생", 'E', "") {
+        if k.check(ui, &mut play, t!("menu.view.play_animations"), 'E', "") {
             self.v.settings_mut().display.play_animations = play;
             self.v.stop_animation();
             self.v.load_current(false);
         }
         ui.separator();
-        let text = k.submenu(ui, "배경", 'K');
+        let text = k.submenu(ui, t!("menu.view.background"), 'K');
         ui.menu_button(text, |ui| {
             menu::body(ui, MENU_WIDTH * 0.7);
             for (b, label, access) in [
-                (ViewerBackground::Black, "검정", 'B'),
-                (ViewerBackground::DarkGray, "어두운 회색", 'D'),
-                (ViewerBackground::Gray, "회색", 'G'),
-                (ViewerBackground::White, "흰색", 'W'),
-                (ViewerBackground::Checkerboard, "체크무늬", 'C'),
+                (ViewerBackground::Black, t!("background.black"), 'B'),
+                (ViewerBackground::DarkGray, t!("background.dark_gray"), 'D'),
+                (ViewerBackground::Gray, t!("background.gray"), 'G'),
+                (ViewerBackground::White, t!("background.white"), 'W'),
+                (
+                    ViewerBackground::Checkerboard,
+                    t!("background.checkerboard"),
+                    'C',
+                ),
             ] {
                 if self.menu_keys.radio(ui, d.background == b, label, access) {
                     self.v.settings_mut().display.background = b;
                 }
             }
         });
-        let text = self.menu_keys.submenu(ui, "색 관리", 'Y');
+        let text = self
+            .menu_keys
+            .submenu(ui, t!("menu.view.color_management"), 'Y');
         ui.menu_button(text, |ui| {
             menu::body(ui, MENU_WIDTH);
             for (m, access) in [
@@ -1037,7 +1092,13 @@ impl App {
                 }
             }
             ui.separator();
-            menu::note(ui, format!("현재: {}", self.v.color.status_text()));
+            menu::note(
+                ui,
+                tf!(
+                    "menu.view.color_current",
+                    status = self.v.color.status_text()
+                ),
+            );
         });
     }
 
@@ -1050,7 +1111,7 @@ impl App {
             (ImageFilter::SmoothSharpen, 'A', "S"),
         ] {
             let label = if f == ImageFilter::None {
-                "없음"
+                t!("common.none")
             } else {
                 info::filter_name(f)
             };
@@ -1067,19 +1128,28 @@ impl App {
         menu::body(ui, MENU_WIDTH);
         let k = &mut self.menu_keys;
         let playing = self.v.slideshow_playing;
-        if k.item(ui, if playing { "정지" } else { "시작" }, 'P', "Space") {
+        if k.item(
+            ui,
+            if playing {
+                t!("menu.slideshow.stop")
+            } else {
+                t!("menu.slideshow.start")
+            },
+            'P',
+            "Space",
+        ) {
             self.v.toggle_slideshow();
         }
         ui.separator();
         let s = self.v.settings().slideshow.clone();
         let mut seconds = s.interval_seconds;
-        let label = k.label("간격", 'I');
+        let label = k.label(t!("menu.slideshow.interval"), 'I');
         let focus = k.focus_key(ui, 'I');
         let slider = ui
             .horizontal(|ui| {
                 menu::indent(ui);
                 ui.label(label);
-                ui.add(egui::Slider::new(&mut seconds, 5..=90).suffix("초"))
+                ui.add(egui::Slider::new(&mut seconds, 5..=90).suffix(t!("unit.seconds_suffix")))
             })
             .inner;
         if focus {
@@ -1102,11 +1172,11 @@ impl App {
             }
         }
         let mut repeat = s.repeat;
-        if k.check(ui, &mut repeat, "끝나면 처음부터 반복", 'L', "") {
+        if k.check(ui, &mut repeat, t!("menu.slideshow.repeat"), 'L', "") {
             self.v.set_slideshow_repeat(repeat);
         }
         ui.separator();
-        let text = k.submenu(ui, "전환 효과", 'T');
+        let text = k.submenu(ui, t!("menu.slideshow.transition"), 'T');
         ui.menu_button(text, |ui| {
             menu::body(ui, MENU_WIDTH);
             for (t, access) in [
@@ -1133,7 +1203,9 @@ impl App {
             }
             ui.separator();
             let mut seconds = s.transition_ms as f32 / 1000.0;
-            let label = self.menu_keys.label("시간", 'D');
+            let label = self
+                .menu_keys
+                .label(t!("menu.slideshow.transition_time"), 'D');
             let focus = self.menu_keys.focus_key(ui, 'D');
             let slider = ui
                 .horizontal(|ui| {
@@ -1143,7 +1215,7 @@ impl App {
                         egui::Slider::new(&mut seconds, 0.2..=2.0)
                             .step_by(0.1)
                             .fixed_decimals(1)
-                            .suffix("초"),
+                            .suffix(t!("unit.seconds_suffix")),
                     )
                 })
                 .inner;
@@ -1160,48 +1232,96 @@ impl App {
     fn settings_menu(&mut self, ui: &mut Ui) {
         menu::body(ui, MENU_WIDTH);
         let k = &mut self.menu_keys;
-        if k.item(ui, "설정...", 'S', if self.is_mac { "Cmd+," } else { "" }) {
+        if k.item(
+            ui,
+            t!("menu.settings.settings"),
+            'S',
+            if self.is_mac { "Cmd+," } else { "" },
+        ) {
             self.deferred = Some(DeferredDialogAction::OpenSettings);
         }
-        if k.item(ui, "단축키 안내", 'K', "") {
+        let text = k.submenu(ui, t!("menu.settings.language"), 'L');
+        ui.menu_button(text, |ui| self.language_menu(ui));
+        let k = &mut self.menu_keys;
+        if k.item(ui, t!("menu.settings.shortcuts"), 'K', "") {
             self.dialog = Some(Dialog::Shortcuts);
         }
-        if k.item(ui, "정보...", 'A', "") {
+        if k.item(ui, t!("menu.settings.about"), 'A', "") {
             self.dialog = Some(Dialog::About);
+        }
+    }
+
+    /// 언어 목록: 시스템 언어 + 언어 폴더의 언어 파일들.
+    fn language_menu(&mut self, ui: &mut Ui) {
+        menu::body(ui, MENU_WIDTH);
+        let current = self.v.settings().language.clone();
+        let system = tf!("language.system", name = self.v.system_language().meta.name);
+        if self.menu_keys.radio(ui, current.is_empty(), &system, 'S') {
+            self.v.set_language(String::new());
+        }
+        ui.separator();
+        let choices: Vec<(String, String, String)> = self
+            .v
+            .languages
+            .iter()
+            .map(|p| {
+                (
+                    p.meta.code.clone(),
+                    p.meta.name.clone(),
+                    language_tooltip(&p.meta),
+                )
+            })
+            .collect();
+        let keys = "123456789ABCDEFGHIJKMNOPQRTUVWXYZ".chars();
+        for ((code, name, tooltip), key) in
+            choices.into_iter().zip(keys.chain(std::iter::repeat(' ')))
+        {
+            let selected = current.eq_ignore_ascii_case(&code);
+            let response = ui.scope(|ui| self.menu_keys.radio(ui, selected, &name, key));
+            if response.inner {
+                self.v.set_language(code);
+            }
+            response.response.on_hover_text(tooltip);
         }
     }
 
     fn context_menu(&mut self, ui: &mut Ui) {
         menu::body(ui, MENU_WIDTH);
         let k = &mut self.menu_keys;
-        if k.item(ui, "파일 열기...", 'O', "Ctrl+O") {
+        if k.item(ui, t!("menu.file.open_file"), 'O', "Ctrl+O") {
             self.deferred = Some(DeferredDialogAction::OpenFile);
         }
-        if k.item(ui, "폴더 열기...", 'D', "Ctrl+Shift+O") {
+        if k.item(ui, t!("menu.file.open_folder"), 'D', "Ctrl+Shift+O") {
             self.deferred = Some(DeferredDialogAction::OpenFolder);
         }
         if k.item_enabled(
             ui,
             !self.v.images.is_empty(),
-            "이미지 목록...",
+            t!("menu.file.image_list"),
             'L',
             "Enter",
         ) {
             self.deferred = Some(DeferredDialogAction::OpenImageList);
         }
         ui.separator();
-        let text = k.submenu(ui, "보기", 'V');
+        let text = k.submenu(ui, t!("menu.view"), 'V');
         ui.menu_button(text, |ui| self.view_menu(ui));
-        let text = self.menu_keys.submenu(ui, "필터", 'T');
+        let text = self.menu_keys.submenu(ui, t!("menu.filter"), 'T');
         ui.menu_button(text, |ui| self.filter_menu(ui));
-        let text = self.menu_keys.submenu(ui, "슬라이드쇼", 'S');
+        let text = self.menu_keys.submenu(ui, t!("menu.slideshow"), 'S');
         ui.menu_button(text, |ui| self.slideshow_menu(ui));
         ui.separator();
         let k = &mut self.menu_keys;
-        if k.item_enabled(ui, self.v.can_delete(), "휴지통으로 이동", 'R', "Del") {
+        if k.item_enabled(
+            ui,
+            self.v.can_delete(),
+            t!("menu.file.move_to_trash"),
+            'R',
+            "Del",
+        ) {
             self.deferred = Some(DeferredDialogAction::DeleteFile);
         }
-        if k.item(ui, "설정...", 'E', "") {
+        if k.item(ui, t!("menu.settings.settings"), 'E', "") {
             self.deferred = Some(DeferredDialogAction::OpenSettings);
         }
     }
@@ -1254,7 +1374,7 @@ impl App {
             let row_left = ui.cursor().min.x;
             pad(ui, (content - self.controls_width) / 2.0);
             let start = ui.cursor().min.x;
-            if ui.button("－").on_hover_text("축소 (-)").clicked() {
+            if ui.button("－").on_hover_text(t!("bar.zoom_out")).clicked() {
                 self.v.zoom_step(false, None);
             }
             let scale = self.v.layout().map(|l| l.scale);
@@ -1265,35 +1385,39 @@ impl App {
                         .frame(false)
                         .min_size(vec2(52.0, 0.0)),
                 )
-                .on_hover_text("배율 초기화")
+                .on_hover_text(t!("menu.view.reset_zoom"))
                 .clicked()
             {
                 self.v.zoom_reset();
             }
-            if ui.button("＋").on_hover_text("확대 (+)").clicked() {
+            if ui.button("＋").on_hover_text(t!("bar.zoom_in")).clicked() {
                 self.v.zoom_step(true, None);
             }
             ui.separator();
 
             let comic = self.v.is_comic();
             if ui
-                .add(egui::Button::selectable(comic, "코믹"))
-                .on_hover_text("코믹 뷰어 (C)")
+                .add(egui::Button::selectable(comic, t!("bar.comic")))
+                .on_hover_text(t!("bar.comic_tooltip"))
                 .clicked()
             {
                 self.v.toggle_comic_mode();
             }
             if comic {
                 let dir = match self.v.settings().display.comic_direction {
-                    ComicReadingDirection::RightToLeft => "우→좌",
-                    ComicReadingDirection::LeftToRight => "좌→우",
+                    ComicReadingDirection::RightToLeft => t!("bar.right_to_left"),
+                    ComicReadingDirection::LeftToRight => t!("bar.left_to_right"),
                 };
-                if ui.button(dir).on_hover_text("페이지 방향 (D)").clicked() {
+                if ui
+                    .button(dir)
+                    .on_hover_text(t!("bar.page_direction"))
+                    .clicked()
+                {
                     self.v.toggle_comic_direction();
                 }
                 if ui
-                    .button("빈 페이지")
-                    .on_hover_text("빈 페이지 넣기 · 빼기 (B)")
+                    .button(t!("bar.blank_page"))
+                    .on_hover_text(t!("bar.blank_page_tooltip"))
                     .clicked()
                 {
                     self.v.toggle_comic_blank_page();
@@ -1301,7 +1425,7 @@ impl App {
             }
             ui.separator();
 
-            if ui.button("◀").on_hover_text("이전 (←)").clicked() {
+            if ui.button("◀").on_hover_text(t!("bar.previous")).clicked() {
                 self.v.previous();
             }
             let page = self
@@ -1318,14 +1442,14 @@ impl App {
                 comic_pair,
             );
             ui.label(RichText::new(text).color(Color32::from_gray(230)));
-            if ui.button("▶").on_hover_text("다음 (→)").clicked() {
+            if ui.button("▶").on_hover_text(t!("bar.next")).clicked() {
                 self.v.next();
             }
             if self.v.slideshow_playing {
                 ui.separator();
                 if ui
-                    .button("■ 슬라이드쇼")
-                    .on_hover_text("정지 (Space)")
+                    .button(t!("bar.slideshow_playing"))
+                    .on_hover_text(t!("bar.stop_slideshow"))
                     .clicked()
                 {
                     self.v.toggle_slideshow();
@@ -1544,7 +1668,7 @@ impl App {
                             ui.set_max_width(640.0);
                             ui.vertical_centered(|ui| {
                                 ui.label(
-                                    RichText::new("⚠ 이미지를 표시할 수 없습니다")
+                                    RichText::new(t!("viewer.cannot_display"))
                                         .size(15.0)
                                         .color(Color32::from_rgb(0xFF, 0x9A, 0x9A))
                                         .family(FontFamily::Name(platform::BOLD.into())),
@@ -1553,7 +1677,7 @@ impl App {
                                 ui.label(RichText::new(error).color(Color32::from_gray(0xE8)));
                                 ui.add_space(10.0);
                                 ui.label(
-                                    RichText::new("← → 키로 다른 이미지로 이동할 수 있습니다.")
+                                    RichText::new(t!("viewer.cannot_display_hint"))
                                         .size(11.0)
                                         .color(Color32::from_gray(0xA0)),
                                 );
@@ -1596,7 +1720,7 @@ impl App {
             painter.text(
                 viewport.center(),
                 Align2::CENTER_CENTER,
-                "여기에 놓으면 엽니다",
+                t!("viewer.drop_here"),
                 FontId::proportional(20.0),
                 Color32::WHITE,
             );
@@ -1679,7 +1803,7 @@ impl App {
                                         copied = Some(item.clone());
                                     }
                                     r.on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text("클릭하면 메타 정보 전체를 복사합니다");
+                                        .on_hover_text(t!("info.copy_all_tooltip"));
                                 }
                                 continue;
                             }
@@ -1718,7 +1842,7 @@ impl App {
                                                 copied = Some(item.clone());
                                             }
                                             r.on_hover_cursor(CursorIcon::PointingHand)
-                                                .on_hover_text("클릭하면 복사합니다");
+                                                .on_hover_text(t!("info.copy_tooltip"));
                                         }
                                     },
                                 );
@@ -1731,9 +1855,9 @@ impl App {
         {
             ctx.copy_text(text);
             self.v.show_osd(if item.is_header {
-                "메타 정보 전체를 클립보드에 복사했습니다.".to_owned()
+                t!("info.copied_all").to_owned()
             } else {
-                format!("'{}' 을(를) 클립보드에 복사했습니다.", item.label)
+                tf!("info.copied_item", label = item.label)
             });
         }
     }
@@ -2034,9 +2158,9 @@ fn apply_style(style: &mut egui::Style) {
 fn pin_button(ui: &mut Ui, pinned: &mut bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(32.0, 30.0), Sense::click());
     let response = response.on_hover_text(if *pinned {
-        "고정 해제"
+        t!("bar.unpin")
     } else {
-        "고정 (해제하면 마우스를 올렸을 때만 표시)"
+        t!("bar.pin")
     });
     let hovered = response.hovered();
     if hovered {

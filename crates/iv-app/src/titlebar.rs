@@ -6,6 +6,7 @@ use egui::{
     Align, Color32, CursorIcon, Layout, PointerButton, Rect, ResizeDirection, RichText, Sense,
     Stroke, TextureHandle, Ui, ViewportCommand, pos2, vec2,
 };
+use iv_core::t;
 
 /// 타이틀바 높이 (포인트).
 pub const HEIGHT: f32 = 32.0;
@@ -120,17 +121,17 @@ fn windows_buttons(ui: &mut Ui, state: WindowState) {
     let ctx = ui.ctx().clone();
     // 오른쪽부터: 닫기 · 최대화 · 최소화
     if caption_button(ui, Glyph::Close, true)
-        .on_hover_text("닫기 (Esc)")
+        .on_hover_text(t!("titlebar.close"))
         .clicked()
     {
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
     let (glyph, tip) = if state.fullscreen {
-        (Glyph::Restore, "창 모드로 전환 (Alt+Enter)")
+        (Glyph::Restore, t!("titlebar.leave_fullscreen"))
     } else if state.maximized {
-        (Glyph::Restore, "이전 크기로 복원")
+        (Glyph::Restore, t!("titlebar.restore"))
     } else {
-        (Glyph::Maximize, "최대화")
+        (Glyph::Maximize, t!("titlebar.maximize"))
     };
     if caption_button(ui, glyph, false)
         .on_hover_text(tip)
@@ -139,7 +140,7 @@ fn windows_buttons(ui: &mut Ui, state: WindowState) {
         toggle_maximize(&ctx);
     }
     if caption_button(ui, Glyph::Minimize, false)
-        .on_hover_text("최소화")
+        .on_hover_text(t!("titlebar.minimize"))
         .clicked()
     {
         ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
@@ -201,16 +202,16 @@ fn mac_buttons(ui: &mut Ui, state: WindowState) {
     let ctx = ui.ctx().clone();
     let group = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        let close =
-            traffic_light(ui, Color32::from_rgb(0xFF, 0x5F, 0x57)).on_hover_text("닫기 (⌘W / Esc)");
-        let min =
-            traffic_light(ui, Color32::from_rgb(0xFE, 0xBC, 0x2E)).on_hover_text("최소화 (⌘M)");
+        let close = traffic_light(ui, Color32::from_rgb(0xFF, 0x5F, 0x57))
+            .on_hover_text(t!("titlebar.close_mac"));
+        let min = traffic_light(ui, Color32::from_rgb(0xFE, 0xBC, 0x2E))
+            .on_hover_text(t!("titlebar.minimize_mac"));
         let tip = if state.fullscreen {
-            "창 모드로 전환 (⌃⌘F)"
+            t!("titlebar.leave_fullscreen_mac")
         } else if state.maximized {
-            "이전 크기로 복원"
+            t!("titlebar.restore")
         } else {
-            "최대화"
+            t!("titlebar.maximize")
         };
         let max = traffic_light(ui, Color32::from_rgb(0x28, 0xC8, 0x40)).on_hover_text(tip);
         (close, min, max)

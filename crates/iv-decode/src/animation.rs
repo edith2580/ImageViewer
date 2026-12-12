@@ -2,6 +2,7 @@
 //! 프레임은 미리 모두 풀어 두지 않고, 재생하는 쪽이 [`AnimationSource::frames`] 로 차례로 디코딩한다.
 //! (큰 애니메이션을 한 번에 풀면 수 GB 의 메모리와 수 초의 대기가 필요하다)
 
+use iv_core::t;
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -11,7 +12,7 @@ use image::{AnimationDecoder, RgbaImage};
 use iv_color::OutputColorProfile;
 
 use crate::detect::Kind;
-use crate::{DecodeError, MAX_FRAMES, MSG_CORRUPT, Result, describe_image_error};
+use crate::{DecodeError, MAX_FRAMES, Result, describe_image_error, msg_corrupt};
 
 /// GIF 프레임 지연이 이 값 이하이면 100ms 로 표시한다 (브라우저 동작과 같다).
 pub const GIF_MIN_DELAY_MS: u32 = 10;
@@ -149,7 +150,8 @@ impl AnimationSource {
             return None;
         }
         let source_color_profile = probe.icc.as_deref().map(|icc| {
-            iv_color::icc_description(icc).unwrap_or_else(|| "포함된 ICC 프로필".to_owned())
+            iv_color::icc_description(icc)
+                .unwrap_or_else(|| t!("color.embedded_icc_profile").to_owned())
         });
         let delays_ms = normalize_delays(&probe.delays, kind.name());
         Some(AnimationSource {
@@ -211,7 +213,7 @@ impl AnimationSource {
             Kind::WebP => WebPDecoder::new(cursor)
                 .map_err(|e| describe_image_error(&e))?
                 .into_frames(),
-            _ => return Err(DecodeError::failed(MSG_CORRUPT)),
+            _ => return Err(DecodeError::failed(msg_corrupt())),
         };
         let icc = self.icc.clone();
         let output = self.output.clone();
@@ -232,10 +234,8 @@ impl AnimationSource {
 
     /// 첫 프레임을 정지 이미지로 디코딩한다 (재생을 끈 경우 · 썸네일 · 필터 적용용).
     pub fn decode_first_frame(&self) -> Result<RgbaImage> {
-        self.frames()?.next().unwrap_or_else(|| {
-            Err(DecodeError::failed(
-                "애니메이션 첫 프레임을 읽을 수 없습니다.",
-            ))
-        })
+        self.frames()?
+            .next()
+            .unwrap_or_else(|| Err(DecodeError::failed(t!("error.animation_first_frame"))))
     }
 }

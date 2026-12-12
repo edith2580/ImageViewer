@@ -1,5 +1,6 @@
 //! 이미지 읽기 · 디코딩 캐시 (C# `ImageLoaderService` · `DecodedImage`).
 
+use iv_core::{t, tf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -123,12 +124,12 @@ pub(crate) fn read_image(source: &dyn ImageSource, info: &ImageInfo) -> Result<A
         return Err(DecodeError::failed(
             info.unsupported_reason
                 .clone()
-                .unwrap_or_else(|| "지원하지 않는 항목입니다.".to_owned()),
+                .unwrap_or_else(|| t!("error.unsupported_entry").to_owned()),
         ));
     }
     let data = source.open_image(info, &CancelToken::none())?;
     data.into_bytes()
-        .map_err(|e| DecodeError::failed(format!("파일을 읽을 수 없습니다. ({e})")))
+        .map_err(|e| DecodeError::failed(tf!("error.file_read", error = e)))
 }
 
 impl ImageLoader {

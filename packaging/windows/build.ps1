@@ -50,6 +50,8 @@ if (Test-Path $publish) { Remove-Item $publish -Recurse -Force }
 New-Item -ItemType Directory -Force $publish, $installer | Out-Null
 $exe = Join-Path $publish "ImageViewer.exe"
 Copy-Item (Join-Path $root "target\release\imageviewer.exe") $exe -Force
+# 언어 파일 (설치 폴더의 lang). 한국어 · 영어는 실행 파일에도 들어 있어 포터블은 실행 파일 하나로 동작한다.
+Copy-Item (Join-Path $root "lang") (Join-Path $publish "lang") -Recurse -Force
 
 $portableExe = Join-Path $installer "ImageViewer-$Version-portable.exe"
 Copy-Item $exe $portableExe -Force

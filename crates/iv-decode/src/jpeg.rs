@@ -5,7 +5,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::{DecodeError, MSG_CORRUPT, Result};
+use crate::{DecodeError, Result, msg_corrupt};
 
 /// libjpeg 축소 디코딩 비율(n/8)을 필요한 크기 이상이 되도록 고른다. 축소 효과가 없으면(n = 8) None.
 pub(crate) fn scale_numerator(
@@ -170,10 +170,10 @@ pub(crate) fn decode_moz(data: &[u8], numerator: u8) -> Result<MozDecoded> {
                 MozPixels::Rgba(p) | MozPixels::Cmyk(p) => p.len(),
             };
             if len < expected {
-                return Err(DecodeError::failed(MSG_CORRUPT));
+                return Err(DecodeError::failed(msg_corrupt()));
             }
             Ok(decoded)
         }
-        _ => Err(DecodeError::failed(MSG_CORRUPT)),
+        _ => Err(DecodeError::failed(msg_corrupt())),
     }
 }

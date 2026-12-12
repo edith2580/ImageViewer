@@ -1,5 +1,6 @@
 //! 화면 표시용 회전 · 반전 상태 (C# `ImageTransform`). 원본 파일은 바꾸지 않는다.
 //! "시계 방향 `rotation`도 회전 후, 필요하면 좌우 반전" 순서로 정규화해 보관한다.
+use crate::{t, tf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ImageTransform {
@@ -66,14 +67,14 @@ impl ImageTransform {
 
     pub fn describe(&self) -> String {
         if self.is_identity() {
-            return "회전 · 반전 없음".to_owned();
+            return t!("transform.none").to_owned();
         }
         let mut parts = Vec::new();
         if self.rotation != 0 {
-            parts.push(format!("{}° 회전", self.rotation));
+            parts.push(tf!("transform.rotation", degrees = self.rotation));
         }
         if self.flip_horizontal {
-            parts.push("좌우 반전".to_owned());
+            parts.push(t!("menu.view.flip_horizontal").to_owned());
         }
         parts.join(" · ")
     }

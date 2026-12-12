@@ -4,6 +4,7 @@
 //! 받은 데이터가 [`UpdateClient::stall_timeout`] 동안 없으면(서버 · 연결이 멈춤) 중단한다.
 //! 전체 시간은 제한하지 않는다 (느린 연결에서도 계속 받고 있으면 끝까지 받는다).
 
+use iv_core::{t, tf};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -36,7 +37,7 @@ impl From<UpdateError> for DownloadError {
 impl std::fmt::Display for DownloadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Cancelled => f.write_str("취소했습니다."),
+            Self::Cancelled => f.write_str(t!("update.error.cancelled")),
             Self::Failed(e) => e.fmt(f),
         }
     }
@@ -125,24 +126,20 @@ impl UpdateClient {
             // 릴리스 없음 (또는 비공개 저장소)
             Err(ureq::Error::Status(404, _)) => return Ok(None),
             Err(ureq::Error::Status(code, _)) => {
-                return Err(UpdateError(format!(
-                    "업데이트 정보를 가져오지 못했습니다. (HTTP {code})"
-                )));
+                return Err(UpdateError(tf!("update.error.http", code = code)));
             }
             Err(ureq::Error::Transport(e)) => {
                 log::warn!("업데이트 서버 연결 실패: {e}");
-                return Err(UpdateError(
-                    "업데이트 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.".into(),
-                ));
+                return Err(UpdateError(t!("update.error.connect").into()));
             }
         };
         let json = response.into_string().map_err(|e| {
             log::warn!("업데이트 정보 읽기 실패: {e}");
-            UpdateError("업데이트 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.".into())
+            UpdateError(t!("update.error.connect").into())
         })?;
         parse_release(&json)
             .map(Some)
-            .ok_or_else(|| UpdateError("업데이트 정보의 형식이 올바르지 않습니다.".into()))
+            .ok_or_else(|| UpdateError(t!("update.error.bad_release_info").into()))
     }
 
     /// 받을 파일과 그 SHA-256 을 정한다. 서명된 SHA256SUMS.txt 에서만 값을 얻는다.
@@ -152,9 +149,9 @@ impl UpdateClient {
         kind: crate::InstallKind,
     ) -> Result<UpdatePackage, UpdateError> {
         let pending = plan_package(release, kind, self.public_key.as_deref())?;
-        let sums = self.download_small(&pending.sums_asset, "파일 확인값(SHA256SUMS.txt)")?;
+        let sums = self.download_small(&pending.sums_asset, t!("update.asset.checksums"))?;
         let signature =
-            self.download_small(&pending.signature_asset, "릴리스 서명(SHA256SUMS.txt.sig)")?;
+            self.download_small(&pending.signature_asset, t!("update.asset.signature"))?;
         let key = self.public_key.as_deref().unwrap_or_default();
         verify_package(&pending, &sums, &signature, key).inspect_err(|_| {
             log::warn!("업데이트 서명 · 확인값 확인 실패: {}", release.tag);
@@ -164,12 +161,14 @@ impl UpdateClient {
     /// 확인값 · 서명처럼 작은 파일을 받는다 ([`MAX_SMALL_FILE_BYTES`] 를 넘으면 거부).
     fn download_small(&self, asset: &ReleaseAsset, what: &str) -> Result<Vec<u8>, UpdateError> {
         require_allowed(&asset.download_url)?;
-        let failed = || UpdateError(format!("{what}을(를) 받지 못했습니다."));
+        let failed = || UpdateError(tf!("update.error.download_small", what = what));
         let response = match self.agent(API_TIMEOUT).get(&asset.download_url).call() {
             Ok(r) => r,
             Err(ureq::Error::Status(code, _)) => {
-                return Err(UpdateError(format!(
-                    "{what}을(를) 받지 못했습니다. (HTTP {code})"
+                return Err(UpdateError(tf!(
+                    "update.error.download_small_http",
+                    what = what,
+                    code = code
                 )));
             }
             Err(e) => {
@@ -184,7 +183,7 @@ impl UpdateClient {
             .read_to_end(&mut data)
             .map_err(|_| failed())?;
         if data.len() > MAX_SMALL_FILE_BYTES {
-            return Err(UpdateError(format!("{what}이(가) 너무 큽니다.")));
+            return Err(UpdateError(tf!("update.error.too_large", what = what)));
         }
         Ok(data)
     }
@@ -203,9 +202,7 @@ impl UpdateClient {
         let result = self.download_to(package, &part, progress, cancel);
         let result = result.and_then(|()| {
             replace_file(&part, target).map_err(|e| {
-                DownloadError::Failed(UpdateError(format!(
-                    "업데이트 파일을 저장하지 못했습니다.\n{e}"
-                )))
+                DownloadError::Failed(UpdateError(tf!("update.error.save", error = e)))
             })
         });
         let _ = std::fs::remove_file(&part);
@@ -225,12 +222,7 @@ impl UpdateClient {
         progress: &mut dyn FnMut(f64),
         cancel: &AtomicBool,
     ) -> Result<(), DownloadError> {
-        let stalled = || {
-            DownloadError::Failed(UpdateError(
-                "업데이트 서버가 응답하지 않아 다운로드를 중단했습니다. 잠시 뒤 다시 시도해 주세요."
-                    .into(),
-            ))
-        };
+        let stalled = || DownloadError::Failed(UpdateError(t!("update.error.stalled").into()));
         let response = match self
             .agent(self.stall_timeout)
             .get(&package.asset.download_url)
@@ -238,16 +230,14 @@ impl UpdateClient {
         {
             Ok(r) => r,
             Err(ureq::Error::Status(code, _)) => {
-                return Err(
-                    UpdateError(format!("업데이트 파일을 받지 못했습니다. (HTTP {code})")).into(),
-                );
+                return Err(UpdateError(tf!("update.error.download_http", code = code)).into());
             }
             Err(ureq::Error::Transport(e)) => {
                 log::warn!("업데이트 파일 받기 실패: {e}");
                 return Err(if is_timeout_message(&e.to_string()) {
                     stalled()
                 } else {
-                    UpdateError("업데이트 파일을 받는 중 연결이 끊겼습니다.".into()).into()
+                    UpdateError(t!("update.error.disconnected").into()).into()
                 });
             }
         };
@@ -261,11 +251,8 @@ impl UpdateClient {
             .filter(|&n| n > 0)
             .unwrap_or(package.asset.size);
         let mut input = response.into_reader();
-        let mut output = File::create(part).map_err(|e| {
-            DownloadError::Failed(UpdateError(format!(
-                "업데이트 파일을 저장하지 못했습니다.\n{e}"
-            )))
-        })?;
+        let mut output = File::create(part)
+            .map_err(|e| DownloadError::Failed(UpdateError(tf!("update.error.save", error = e))))?;
         let mut hash = Sha256Hasher::new();
         let mut buffer = vec![0u8; 1 << 16];
         let mut done = 0u64;
@@ -292,16 +279,12 @@ impl UpdateClient {
                 }
                 Err(e) => {
                     log::warn!("업데이트 파일 받기 실패: {e}");
-                    return Err(
-                        UpdateError("업데이트 파일을 받는 중 연결이 끊겼습니다.".into()).into(),
-                    );
+                    return Err(UpdateError(t!("update.error.disconnected").into()).into());
                 }
             };
             hash.update(&buffer[..read]);
             output.write_all(&buffer[..read]).map_err(|e| {
-                DownloadError::Failed(UpdateError(format!(
-                    "업데이트 파일을 저장하지 못했습니다.\n{e}"
-                )))
+                DownloadError::Failed(UpdateError(tf!("update.error.save", error = e)))
             })?;
             done += read as u64;
             if total > 0 {
@@ -318,11 +301,7 @@ impl UpdateClient {
                 package.asset.name,
                 package.sha256
             );
-            return Err(UpdateError(
-                "받은 파일의 확인값(SHA-256)이 맞지 않아 설치하지 않았습니다. 잠시 뒤 다시 시도해 주세요."
-                    .into(),
-            )
-            .into());
+            return Err(UpdateError(t!("update.error.checksum_mismatch").into()).into());
         }
         Ok(())
     }
@@ -332,9 +311,7 @@ fn require_allowed(url: &str) -> Result<(), UpdateError> {
     if is_allowed_download_url(url) {
         Ok(())
     } else {
-        Err(UpdateError(
-            "업데이트 파일 주소가 HTTPS 가 아닙니다.".into(),
-        ))
+        Err(UpdateError(t!("update.error.not_https").into()))
     }
 }
 

@@ -2,6 +2,7 @@
 
 use exif::{Context, Exif, Field, In, Tag, Value};
 use iv_core::MetadataItem;
+use iv_core::{t, tf};
 
 /// TIFF 헤더(II* / MM*)로 시작하는 EXIF 데이터를 읽는다. JPEG APP1 처럼 "Exif\0\0" 이 앞에 있어도 된다.
 pub(crate) fn parse(raw: &[u8]) -> Option<Exif> {
@@ -121,9 +122,15 @@ pub fn format_exposure(seconds: f64, valid: bool) -> String {
         return "-".into();
     }
     if seconds >= 1.0 || seconds <= 0.0 {
-        return format!("{} 초", trim_decimal(seconds, 1));
+        return tf!(
+            "metadata.exposure_seconds",
+            seconds = trim_decimal(seconds, 1)
+        );
     }
-    format!("1/{:.0} 초", (1.0 / seconds).round())
+    tf!(
+        "metadata.exposure_fraction",
+        denominator = format!("{:.0}", (1.0 / seconds).round())
+    )
 }
 
 fn join_camera(make: Option<String>, model: Option<String>) -> Option<String> {
@@ -179,21 +186,27 @@ pub(crate) fn read(exif: &Exif) -> Vec<MetadataItem> {
     };
 
     add(
-        "카메라",
+        t!("metadata.camera"),
         join_camera(ascii(exif, Tag::Make), ascii(exif, Tag::Model)),
     );
-    add("렌즈", ascii(exif, Tag::LensModel));
+    add(t!("metadata.lens"), ascii(exif, Tag::LensModel));
     add(
-        "촬영 일시",
+        t!("metadata.date_taken"),
         ascii(exif, Tag::DateTimeOriginal)
             .or_else(|| ascii(exif, Tag::DateTime))
             .map(|d| format_exif_date(&d)),
     );
     if let Some((seconds, valid)) = rational(exif, Tag::ExposureTime) {
-        add("노출 시간", Some(format_exposure(seconds, valid)));
+        add(
+            t!("metadata.exposure_time"),
+            Some(format_exposure(seconds, valid)),
+        );
     }
     if let Some((f, true)) = rational(exif, Tag::FNumber) {
-        add("조리개", Some(format!("f/{}", trim_decimal(f, 1))));
+        add(
+            t!("metadata.aperture"),
+            Some(format!("f/{}", trim_decimal(f, 1))),
+        );
     }
     add(
         "ISO",
@@ -202,9 +215,9 @@ pub(crate) fn read(exif: &Exif) -> Vec<MetadataItem> {
     if let Some((focal, true)) = rational(exif, Tag::FocalLength) {
         let mut text = format!("{} mm", trim_decimal(focal, 1));
         if let Some(f35) = uint(exif, Tag::FocalLengthIn35mmFilm).filter(|&v| v > 0) {
-            text.push_str(&format!(" (35mm 환산 {f35} mm)"));
+            text.push_str(&tf!("metadata.focal_35mm", focal = f35));
         }
-        add("초점 거리", Some(text));
+        add(t!("metadata.focal_length"), Some(text));
     }
     if let Some((bias, true)) = rational(exif, Tag::ExposureBiasValue) {
         let text = if bias == 0.0 {
@@ -214,24 +227,24 @@ pub(crate) fn read(exif: &Exif) -> Vec<MetadataItem> {
         } else {
             format!("{bias:.1}")
         };
-        add("노출 보정", Some(format!("{text} EV")));
+        add(t!("metadata.exposure_bias"), Some(format!("{text} EV")));
     }
     if let Some(flash) = uint(exif, Tag::Flash) {
         add(
-            "플래시",
+            t!("metadata.flash"),
             Some(
                 if flash & 1 != 0 {
-                    "사용"
+                    t!("metadata.flash_fired")
                 } else {
-                    "사용 안 함"
+                    t!("metadata.flash_not_fired")
                 }
                 .to_owned(),
             ),
         );
     }
     add("GPS", gps(exif));
-    add("소프트웨어", ascii(exif, Tag::Software));
-    add("작성자", ascii(exif, Tag::Artist));
-    add("저작권", ascii(exif, Tag::Copyright));
+    add(t!("metadata.software"), ascii(exif, Tag::Software));
+    add(t!("metadata.author"), ascii(exif, Tag::Artist));
+    add(t!("metadata.copyright"), ascii(exif, Tag::Copyright));
     items
 }

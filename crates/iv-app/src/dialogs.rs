@@ -5,8 +5,10 @@ use egui::{
     Align, Color32, Context, CornerRadius, Event, Frame, Id, Key, Layout, Margin, Modal, Rect,
     RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
+use iv_core::i18n::LanguageMeta;
 use iv_core::settings::{SlideShowSettings, ViewerSettings};
 use iv_core::{MouseWheelAction, SlideTransition, ViewerBackground, file_size, natural_sort};
+use iv_core::{t, tf};
 
 use crate::info;
 use crate::keyboard::{self, Mods};
@@ -228,16 +230,19 @@ fn settings(ctx: &Context, dialog: &mut SettingsDialog, v: &Viewer) -> Outcome {
         .frame(modal_frame(ctx))
         .show(ctx, |ui| {
             ui.set_width(460.0);
-            ui.heading("설정");
+            ui.heading(t!("menu.settings"));
             ui.add_space(8.0);
             egui::ScrollArea::vertical()
                 .max_height((ctx.content_rect().height() - 160.0).max(200.0))
                 .show(ui, |ui| {
-                    section(ui, "표시");
+                    section(ui, t!("settings.section.display"));
                     egui::Grid::new("settings_display")
                         .num_columns(2)
                         .show(ui, |ui| {
-                            ui.label("배경");
+                            ui.label(t!("settings.language"));
+                            language_combo(ui, &mut draft.language, v);
+                            ui.end_row();
+                            ui.label(t!("menu.view.background"));
                             egui::ComboBox::from_id_salt("background")
                                 .selected_text(background_name(draft.display.background))
                                 .show_ui(ui, |ui| {
@@ -256,7 +261,7 @@ fn settings(ctx: &Context, dialog: &mut SettingsDialog, v: &Viewer) -> Outcome {
                                     }
                                 });
                             ui.end_row();
-                            ui.label("마우스 휠");
+                            ui.label(t!("settings.mouse_wheel"));
                             egui::ComboBox::from_id_salt("wheel")
                                 .selected_text(wheel_name(draft.display.mouse_wheel))
                                 .show_ui(ui, |ui| {
@@ -271,23 +276,20 @@ fn settings(ctx: &Context, dialog: &mut SettingsDialog, v: &Viewer) -> Outcome {
                             ui.end_row();
                         });
 
-                    section(ui, "탐색 · 슬라이드쇼");
+                    section(ui, t!("settings.section.navigation"));
                     ui.checkbox(
                         &mut draft.navigation.wrap_around,
-                        "처음과 마지막 이미지를 연결해 순환 탐색",
+                        t!("settings.wrap_around"),
                     );
                     ui.checkbox(
                         &mut draft.navigation.watch_folder,
-                        "폴더 변경(추가 · 삭제 · 수정)을 감시해 목록 자동 갱신",
+                        t!("settings.watch_folder"),
                     );
-                    ui.checkbox(
-                        &mut draft.slideshow.repeat,
-                        "슬라이드쇼가 끝나면 처음부터 반복",
-                    );
+                    ui.checkbox(&mut draft.slideshow.repeat, t!("settings.slideshow_repeat"));
                     egui::Grid::new("settings_slideshow")
                         .num_columns(2)
                         .show(ui, |ui| {
-                            ui.label("전환 효과");
+                            ui.label(t!("menu.slideshow.transition"));
                             egui::ComboBox::from_id_salt("slide_transition")
                                 .selected_text(transition_name(draft.slideshow.transition))
                                 .show_ui(ui, |ui| {
@@ -300,7 +302,7 @@ fn settings(ctx: &Context, dialog: &mut SettingsDialog, v: &Viewer) -> Outcome {
                                     }
                                 });
                             ui.end_row();
-                            ui.label("전환 시간");
+                            ui.label(t!("settings.transition_time"));
                             ui.add(
                                 egui::Slider::new(
                                     &mut draft.slideshow.transition_ms,
@@ -313,36 +315,39 @@ fn settings(ctx: &Context, dialog: &mut SettingsDialog, v: &Viewer) -> Outcome {
                             ui.end_row();
                         });
 
-                    section(ui, "썸네일");
-                    ui.checkbox(&mut draft.thumbnail.visible, "하단 썸네일 목록 표시");
+                    section(ui, t!("settings.section.thumbnails"));
+                    ui.checkbox(
+                        &mut draft.thumbnail.visible,
+                        t!("settings.thumbnails_visible"),
+                    );
                     ui.checkbox(
                         &mut draft.thumbnail.show_scroll_bar,
-                        "하단 썸네일 목록 아래에 가로 스크롤바 표시",
+                        t!("settings.thumbnails_scrollbar"),
                     );
                     ui.horizontal(|ui| {
-                        ui.label("크기");
+                        ui.label(t!("common.size"));
                         ui.add(
                             egui::Slider::new(&mut draft.thumbnail.size, 48..=256).suffix(" px"),
                         );
                     });
 
-                    section(ui, "필터 강도");
+                    section(ui, t!("settings.section.filter"));
                     egui::Grid::new("settings_filter")
                         .num_columns(2)
                         .show(ui, |ui| {
-                            ui.label("부드럽게 강도");
+                            ui.label(t!("settings.smooth_strength"));
                             ui.add(
                                 egui::Slider::new(&mut draft.filter.smooth_sigma, 0.1..=2.0)
                                     .fixed_decimals(1),
                             );
                             ui.end_row();
-                            ui.label("선명하게 (sigma)");
+                            ui.label(t!("settings.sharpen_sigma"));
                             ui.add(
                                 egui::Slider::new(&mut draft.filter.sharpen_sigma, 0.1..=3.0)
                                     .fixed_decimals(1),
                             );
                             ui.end_row();
-                            ui.label("선명하게 (양)");
+                            ui.label(t!("settings.sharpen_amount"));
                             ui.add(
                                 egui::Slider::new(&mut draft.filter.sharpen_amount, 0.1..=3.0)
                                     .fixed_decimals(1),
@@ -350,20 +355,17 @@ fn settings(ctx: &Context, dialog: &mut SettingsDialog, v: &Viewer) -> Outcome {
                             ui.end_row();
                         });
 
-                    section(ui, "안전 한도");
+                    section(ui, t!("settings.section.limits"));
                     ui.horizontal(|ui| {
-                        ui.label("최대 이미지 크기");
+                        ui.label(t!("settings.max_image_size"));
                         ui.add(
                             egui::Slider::new(&mut draft.limits.max_image_megapixels, 10..=500)
                                 .suffix(" MP"),
                         );
                     });
 
-                    section(ui, "업데이트");
-                    ui.checkbox(
-                        &mut draft.update.auto_check,
-                        "시작할 때 새 버전 자동 확인 (하루 한 번)",
-                    );
+                    section(ui, t!("settings.section.update"));
+                    ui.checkbox(&mut draft.update.auto_check, t!("settings.auto_update"));
 
                     if iv_shell::supports_shell_integration()
                         && let Some(action) = shell_section(ui, shell_registered)
@@ -375,31 +377,30 @@ fn settings(ctx: &Context, dialog: &mut SettingsDialog, v: &Viewer) -> Outcome {
             ui.horizontal(|ui| {
                 if cfg!(windows)
                     && ui
-                        .button("기본 앱 설정...")
-                        .on_hover_text(
-                            "ImageViewer 를 Windows 기본 앱 목록에 등록하고 [설정 > 앱 > 기본 앱] 을 엽니다",
-                        )
+                        .button(t!("settings.default_apps"))
+                        .on_hover_text(t!("settings.default_apps_tooltip"))
                         .clicked()
                 {
                     outcome = Outcome::Shell(ShellAction::OpenDefaultApps);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if dialog_button(ui, "취소").clicked() {
-                    outcome = Outcome::Close;
-                }
-                if dialog_button(ui, "확인").clicked() {
-                    // 대화 상자에서 고칠 수 있는 항목만 옮긴다 (창 크기 · 보기 모드 등은 그대로).
-                    let mut settings = v.settings().clone();
-                    settings.display.background = draft.display.background;
-                    settings.display.mouse_wheel = draft.display.mouse_wheel;
-                    settings.navigation = draft.navigation.clone();
-                    settings.slideshow.repeat = draft.slideshow.repeat;
-                    settings.thumbnail = draft.thumbnail.clone();
-                    settings.filter = draft.filter.clone();
-                    settings.limits = draft.limits.clone();
-                    settings.update = draft.update.clone();
-                    outcome = Outcome::ApplySettings(Box::new(settings));
-                }
+                    if dialog_button(ui, t!("common.cancel")).clicked() {
+                        outcome = Outcome::Close;
+                    }
+                    if dialog_button(ui, t!("common.ok")).clicked() {
+                        // 대화 상자에서 고칠 수 있는 항목만 옮긴다 (창 크기 · 보기 모드 등은 그대로).
+                        let mut settings = v.settings().clone();
+                        settings.display.background = draft.display.background;
+                        settings.display.mouse_wheel = draft.display.mouse_wheel;
+                        settings.navigation = draft.navigation.clone();
+                        settings.slideshow.repeat = draft.slideshow.repeat;
+                        settings.thumbnail = draft.thumbnail.clone();
+                        settings.filter = draft.filter.clone();
+                        settings.limits = draft.limits.clone();
+                        settings.update = draft.update.clone();
+                        settings.language = draft.language.clone();
+                        outcome = Outcome::ApplySettings(Box::new(settings));
+                    }
                 });
             });
         });
@@ -409,17 +410,63 @@ fn settings(ctx: &Context, dialog: &mut SettingsDialog, v: &Viewer) -> Outcome {
     outcome
 }
 
+/// 언어 고르기: 시스템 언어 + 언어 파일들. 항목에 마우스를 올리면 작성자 · 기준 앱 버전을 보인다.
+fn language_combo(ui: &mut Ui, language: &mut String, v: &Viewer) {
+    let system = tf!("language.system", name = v.system_language().meta.name);
+    let selected = if language.is_empty() {
+        system.clone()
+    } else {
+        v.languages
+            .iter()
+            .find(|p| p.is(language))
+            .map_or_else(|| language.clone(), |p| p.meta.name.clone())
+    };
+    egui::ComboBox::from_id_salt("language")
+        .selected_text(selected)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(language, String::new(), system);
+            for pack in &v.languages {
+                let chosen = pack.is(language);
+                if ui
+                    .selectable_label(chosen, &pack.meta.name)
+                    .on_hover_text(language_tooltip(&pack.meta))
+                    .clicked()
+                {
+                    *language = pack.meta.code.clone();
+                }
+            }
+        });
+}
+
+/// 언어 항목 설명: 코드 · 작성자 · 기준 앱 버전 · 파일 위치.
+pub fn language_tooltip(meta: &LanguageMeta) -> String {
+    let unknown = || t!("language.unknown").to_owned();
+    let or_unknown = |s: &str| {
+        if s.is_empty() {
+            unknown()
+        } else {
+            s.to_owned()
+        }
+    };
+    tf!(
+        "language.tooltip",
+        code = meta.code,
+        author = or_unknown(&meta.author),
+        version = or_unknown(&meta.app_version)
+    )
+}
+
 /// 셸 연동 구역 (C# 설정 창의 "Windows 탐색기 연동" / "Linux 데스크톱 연동"). 누른 버튼을 돌려준다.
 fn shell_section(ui: &mut Ui, registered: bool) -> Option<ShellAction> {
     let (title, description) = if cfg!(target_os = "linux") {
         (
-            "Linux 데스크톱 연동 (연결 프로그램)",
-            "이미지 · 압축 파일 · 폴더의 '다른 프로그램으로 열기' 권장 목록과 앱 런처에 ImageViewer를 등록합니다. (~/.local/share/applications)",
+            t!("settings.linux_integration"),
+            t!("settings.linux_integration_help"),
         )
     } else {
         (
-            "Windows 탐색기 연동",
-            "폴더와 압축 파일의 우클릭 메뉴에 'ImageViewer에서 보기'를 추가합니다. Windows 11 에서는 '추가 옵션 표시'(Shift+F10) 메뉴에 나타납니다.",
+            t!("settings.explorer_integration"),
+            t!("settings.explorer_integration_help"),
         )
     };
     section(ui, title);
@@ -427,19 +474,19 @@ fn shell_section(ui: &mut Ui, registered: bool) -> Option<ShellAction> {
     let mut action = None;
     ui.horizontal(|ui| {
         ui.label(if registered {
-            "현재 사용자에 등록되어 있습니다."
+            t!("settings.integration_registered")
         } else {
-            "등록되어 있지 않습니다."
+            t!("settings.integration_not_registered")
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
-                .add(egui::Button::new("제거").min_size(vec2(70.0, 0.0)))
+                .add(egui::Button::new(t!("common.remove")).min_size(vec2(70.0, 0.0)))
                 .clicked()
             {
                 action = Some(ShellAction::Unregister);
             }
             if ui
-                .add(egui::Button::new("등록").min_size(vec2(70.0, 0.0)))
+                .add(egui::Button::new(t!("common.register")).min_size(vec2(70.0, 0.0)))
                 .clicked()
             {
                 action = Some(ShellAction::Register);
@@ -461,18 +508,18 @@ fn section(ui: &mut egui::Ui, title: &str) {
 
 fn background_name(b: ViewerBackground) -> &'static str {
     match b {
-        ViewerBackground::Black => "검정",
-        ViewerBackground::DarkGray => "어두운 회색",
-        ViewerBackground::Gray => "회색",
-        ViewerBackground::White => "흰색",
-        ViewerBackground::Checkerboard => "체크무늬",
+        ViewerBackground::Black => t!("background.black"),
+        ViewerBackground::DarkGray => t!("background.dark_gray"),
+        ViewerBackground::Gray => t!("background.gray"),
+        ViewerBackground::White => t!("background.white"),
+        ViewerBackground::Checkerboard => t!("background.checkerboard"),
     }
 }
 
 fn wheel_name(w: MouseWheelAction) -> &'static str {
     match w {
-        MouseWheelAction::Navigate => "이전 / 다음 이미지",
-        MouseWheelAction::Zoom => "확대 / 축소",
+        MouseWheelAction::Navigate => t!("wheel.navigate"),
+        MouseWheelAction::Zoom => t!("wheel.zoom"),
     }
 }
 
@@ -516,13 +563,17 @@ fn image_list(ctx: &Context, list: &mut ImageList, v: &mut Viewer) -> Outcome {
             ui.horizontal(|ui| {
                 // 제목은 본문 크기로 (큰 제목 글꼴은 목록 창에 비해 너무 크다).
                 ui.label(
-                    RichText::new(format!("이미지 목록 · {}", list.title))
+                    RichText::new(tf!("list.title", title = list.title))
                         .strong()
                         .color(Color32::from_gray(0xE8)),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
-                        RichText::new(format!("{}개", info::group(list.items.len() as u64))).weak(),
+                        RichText::new(tf!(
+                            "list.count",
+                            count = info::group(list.items.len() as u64)
+                        ))
+                        .weak(),
                     );
                 });
             });
@@ -535,12 +586,12 @@ fn image_list(ctx: &Context, list: &mut ImageList, v: &mut Viewer) -> Outcome {
 
             let row_height = 22.0;
             let name_header = if comic {
-                "페이지 / 파일명"
+                t!("list.page_and_name")
             } else {
-                "파일명"
+                t!("list.name")
             };
-            let date_header = "날짜";
-            let size_header = "크기";
+            let date_header = t!("list.date");
+            let size_header = t!("common.size");
             if list.settle_frames > 0 {
                 list.settle_frames -= 1;
                 list.scroll_to_selected = true;
@@ -621,13 +672,13 @@ fn image_list(ctx: &Context, list: &mut ImageList, v: &mut Viewer) -> Outcome {
 
             ui.add_space(10.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if dialog_button(ui, "취소").clicked() {
+                if dialog_button(ui, t!("common.cancel")).clicked() {
                     outcome = Outcome::Close;
                 }
-                if dialog_button(ui, "확인").clicked() {
+                if dialog_button(ui, t!("common.ok")).clicked() {
                     outcome = Outcome::GoTo(list.selected);
                 }
-                ui.label(RichText::new("Enter 이동 · Esc 닫기").weak());
+                ui.label(RichText::new(t!("list.hint")).weak());
             });
         });
     if response.should_close() && matches!(outcome, Outcome::Open) {
@@ -870,7 +921,7 @@ fn shortcuts(ctx: &Context, is_mac: bool) -> Outcome {
         .show(ctx, |ui| {
             ui.set_width(600.0);
             ui.horizontal(|ui| {
-                ui.heading("단축키 안내");
+                ui.heading(t!("menu.settings.shortcuts"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(RichText::new(keyboard::shortcut_platform_notice(is_mac)).weak());
                 });
@@ -905,7 +956,7 @@ fn shortcuts(ctx: &Context, is_mac: bool) -> Outcome {
                 });
             ui.add_space(10.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if dialog_button(ui, "닫기").clicked() {
+                if dialog_button(ui, t!("common.close")).clicked() {
                     outcome = Outcome::Close;
                 }
             });
@@ -958,10 +1009,10 @@ fn about(ctx: &Context, v: &Viewer, updater: &Updater) -> Outcome {
             ui.set_width(480.0);
             ui.vertical_centered(|ui| {
                 ui.heading("ImageViewer");
-                ui.label(format!("버전 {}", env!("CARGO_PKG_VERSION")));
+                ui.label(tf!("about.version", version = env!("CARGO_PKG_VERSION")));
             });
             ui.add_space(10.0);
-            ui.label(RichText::new("업데이트").strong());
+            ui.label(RichText::new(t!("settings.section.update")).strong());
             ui.add_space(2.0);
             if let Some(command) = updater.about_section(ui) {
                 outcome = Outcome::Update(command);
@@ -970,27 +1021,27 @@ fn about(ctx: &Context, v: &Viewer, updater: &Updater) -> Outcome {
             ui.separator();
             ui.add_space(4.0);
             egui::Grid::new("about_grid").num_columns(2).show(ui, |ui| {
-                ui.label("라이선스");
+                ui.label(t!("about.license"));
                 ui.label("GPL-3.0");
                 ui.end_row();
-                ui.label("글꼴");
-                ui.label("나눔고딕 (SIL Open Font License)");
+                ui.label(t!("about.font"));
+                ui.label(t!("about.font_name"));
                 ui.end_row();
-                ui.label("화면 색");
+                ui.label(t!("about.display_color"));
                 ui.label(v.color.status_text());
                 ui.end_row();
-                ui.label("설정 파일");
+                ui.label(t!("about.settings_file"));
                 ui.label(v.store.path().display().to_string());
                 ui.end_row();
             });
             ui.add_space(6.0);
             ui.hyperlink_to(
-                "소스 코드 (GitHub)",
+                t!("about.source_code"),
                 "https://github.com/edith2580/ImageViewer",
             );
             ui.add_space(10.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if dialog_button(ui, "닫기").clicked() {
+                if dialog_button(ui, t!("common.close")).clicked() {
                     outcome = Outcome::Close;
                 }
             });

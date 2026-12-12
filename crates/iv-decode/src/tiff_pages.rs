@@ -7,7 +7,7 @@ use image::RgbaImage;
 use tiff::ColorType;
 use tiff::decoder::{Decoder, DecodingResult};
 
-use crate::{DecodeError, MAX_FRAMES, MSG_CORRUPT, MSG_NO_CODEC, Result};
+use crate::{DecodeError, MAX_FRAMES, Result, msg_corrupt, msg_no_codec};
 
 /// 페이지 수. 읽을 수 없으면 1.
 pub(crate) fn count_pages(data: &[u8]) -> usize {
@@ -25,7 +25,7 @@ pub(crate) fn count_pages(data: &[u8]) -> usize {
 }
 
 fn corrupt<E>(_: E) -> DecodeError {
-    DecodeError::failed(MSG_CORRUPT)
+    DecodeError::failed(msg_corrupt())
 }
 
 /// 페이지 하나의 결과. (회색조인지, 픽셀)
@@ -58,7 +58,7 @@ pub(crate) fn decode_page(
             .iter()
             .map(|&s| (s.clamp(0.0, 1.0) * 255.0).round() as u8)
             .collect(),
-        _ => return Err(DecodeError::failed(MSG_NO_CODEC)),
+        _ => return Err(DecodeError::failed(msg_no_codec())),
     };
     let pixels = width as usize * height as usize;
     let channels = match color {
@@ -67,10 +67,10 @@ pub(crate) fn decode_page(
         ColorType::RGB(_) => 3,
         ColorType::RGBA(_) | ColorType::CMYK(_) => 4,
         ColorType::CMYKA(_) => 5,
-        _ => return Err(DecodeError::failed(MSG_NO_CODEC)),
+        _ => return Err(DecodeError::failed(msg_no_codec())),
     };
     if samples.len() < pixels * channels {
-        return Err(DecodeError::failed(MSG_CORRUPT));
+        return Err(DecodeError::failed(msg_corrupt()));
     }
 
     if matches!(color, ColorType::CMYK(_) | ColorType::CMYKA(_)) {

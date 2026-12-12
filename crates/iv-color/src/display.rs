@@ -5,11 +5,12 @@
 //! - 그 밖(Linux): 알 수 없음 (sRGB 로 표시).
 
 use crate::manager::DisplayColorInfo;
+use iv_core::t;
 
 /// `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO.value` 비트: 0 지원, 1 켜짐, 2 광색역 강제, 3 정책으로 꺼짐.
 /// "켜짐"일 때만 Windows 가 색을 맞춘다 (광색역 강제 비트는 켜졌을 때의 방식일 뿐이다).
 pub fn describe_advanced_color(value: u32) -> Option<&'static str> {
-    (value & 0b10 != 0).then_some("Windows 고급 색(HDR · 자동 색 관리)")
+    (value & 0b10 != 0).then_some(t!("color.windows_advanced_color"))
 }
 
 /// `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2` (Windows 11 24H2 이상):
@@ -19,7 +20,7 @@ pub fn describe_advanced_color2(value: u32, active_color_mode: i32) -> Option<&'
         return None;
     }
     match active_color_mode {
-        1 => Some("Windows 자동 색 관리"),
+        1 => Some(t!("color.windows_auto_color")),
         2 => Some("Windows HDR"),
         _ => None,
     }

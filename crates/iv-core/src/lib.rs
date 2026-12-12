@@ -13,6 +13,7 @@ pub mod cmdline;
 pub mod comic;
 pub mod file_size;
 pub mod format;
+pub mod i18n;
 mod json_lenient;
 pub mod logging;
 pub mod lru;

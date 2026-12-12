@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 serde_json = "1"
+iv-core = { path = "../iv-core" }
 
 p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
 sha2 = "0.11"
