@@ -513,21 +513,23 @@ impl Updater {
             });
         }
         if self.can_install() {
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(t!("update.changes"))
-                                .color(Color32::from_rgb(0x7D, 0xB4, 0xFF)),
-                        )
-                        .frame(false),
+            ui.add_space(4.0);
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(t!("update.changes"))
+                            .size(12.0)
+                            .color(Color32::from_rgb(0x7D, 0xB4, 0xFF)),
                     )
-                    .on_hover_text(t!("update.open_release_page"))
-                    .clicked()
-                {
-                    *clicked = Some(UpdateCommand::OpenReleasePage);
-                }
+                    .frame(false),
+                )
+                .on_hover_text(t!("update.open_release_page"))
+                .clicked()
+            {
+                *clicked = Some(UpdateCommand::OpenReleasePage);
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let install = egui::Button::new(
                         RichText::new(self.install_button_text()).color(Color32::WHITE),
@@ -548,44 +550,180 @@ impl Updater {
         }
     }
 
-    /// 정보 창의 "업데이트" 칸.
+    /// 정보 창의 "업데이트" 칸: 상태 · 설치 방식, 그 아래 오른쪽 정렬 버튼 줄.
     pub fn about_section(&self, ui: &mut Ui) -> Option<UpdateCommand> {
         let mut clicked = None;
+        ui.add(egui::Label::new(self.status_text()).wrap());
+        ui.add(
+            egui::Label::new(
+                RichText::new(tf!("update.install_kind", kind = self.kind_text()))
+                    .size(11.0)
+                    .weak(),
+            )
+            .wrap(),
+        );
+        if self.is_downloading() {
+            ui.add_space(4.0);
+            ui.add(
+                egui::ProgressBar::new((self.progress / 100.0) as f32)
+                    .desired_height(4.0)
+                    .fill(ACCENT),
+            );
+        }
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.set_max_width(ui.available_width() - 210.0);
-                ui.add(egui::Label::new(self.status_text()).wrap());
-                ui.label(
-                    RichText::new(tf!("update.install_kind", kind = self.kind_text()))
-                        .size(11.0)
-                        .weak(),
-                );
-                if self.is_downloading() {
-                    ui.add(
-                        egui::ProgressBar::new((self.progress / 100.0) as f32)
-                            .desired_height(4.0)
-                            .fill(ACCENT),
-                    );
-                }
-            });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let button = |ui: &mut Ui, text: &str, enabled: bool| {
-                    ui.add_enabled(enabled, egui::Button::new(text).min_size(vec2(96.0, 0.0)))
-                        .clicked()
-                };
-                if button(ui, t!("update.check"), !self.is_busy()) {
-                    clicked = Some(UpdateCommand::CheckNow);
+                let min = vec2(96.0, 0.0);
+                if self.can_install() {
+                    let install = egui::Button::new(
+                        RichText::new(self.install_button_text()).color(Color32::WHITE),
+                    )
+                    .fill(ACCENT)
+                    .min_size(min);
+                    if ui.add(install).clicked() {
+                        clicked = Some(UpdateCommand::Install);
+                    }
                 }
-                if self.is_downloading() && button(ui, t!("update.cancel_download"), true) {
+                if self.is_downloading()
+                    && ui
+                        .add(egui::Button::new(t!("update.cancel_download")).min_size(min))
+                        .clicked()
+                {
                     clicked = Some(UpdateCommand::CancelDownload);
                 }
-                if self.can_install() && button(ui, self.install_button_text(), true) {
-                    clicked = Some(UpdateCommand::Install);
+                if ui
+                    .add_enabled(
+                        !self.is_busy(),
+                        egui::Button::new(t!("update.check")).min_size(min),
+                    )
+                    .clicked()
+                {
+                    clicked = Some(UpdateCommand::CheckNow);
                 }
             });
         });
+        if let Some(release) = &self.release {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(tf!("update.release_notes", version = release.version)).strong(),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(egui::Button::new(t!("update.release_page")).min_size(vec2(96.0, 0.0)))
+                        .on_hover_text(&release.page_url)
+                        .clicked()
+                    {
+                        clicked = Some(UpdateCommand::OpenReleasePage);
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            Frame::new()
+                .fill(ui.visuals().extreme_bg_color)
+                .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical()
+                        .id_salt("release_notes")
+                        .max_height(220.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| release_notes(ui, &release.notes));
+                });
+        }
         clicked
     }
+}
+
+/// 릴리스 설명(GitHub 마크다운)을 간단히 그린다: 제목 · 목록(들여쓰기) · 굵게 · 코드 · 구분선.
+fn release_notes(ui: &mut Ui, notes: &str) {
+    let notes = notes.trim();
+    if notes.is_empty() {
+        ui.label(RichText::new(t!("update.no_release_notes")).weak());
+        return;
+    }
+    ui.spacing_mut().item_spacing.y = 3.0;
+    for line in notes.lines() {
+        let trimmed = line.trim_start();
+        let indent = (line.len() - trimmed.len()) as f32;
+        let trimmed = trimmed.trim_end();
+        if trimmed.is_empty() {
+            ui.add_space(4.0);
+        } else if trimmed.chars().all(|c| c == '-' || c == '*' || c == '_') && trimmed.len() >= 3 {
+            ui.separator();
+        } else if let Some(heading) = trimmed.strip_prefix('#') {
+            let heading = heading.trim_start_matches('#').trim();
+            ui.add_space(2.0);
+            ui.label(RichText::new(strip_inline(heading)).strong().size(13.5));
+        } else if let Some(item) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+        {
+            ui.horizontal_top(|ui| {
+                ui.add_space(indent * 6.0);
+                ui.label(if indent > 0.0 { "·" } else { "•" });
+                ui.add(egui::Label::new(inline_job(ui, item)).wrap());
+            });
+        } else {
+            ui.add(egui::Label::new(inline_job(ui, trimmed)).wrap());
+        }
+    }
+}
+
+/// `**굵게**` · `` `코드` `` 표시를 뺀 글자.
+fn strip_inline(text: &str) -> String {
+    text.replace("**", "").replace('`', "")
+}
+
+/// 한 줄 안의 `**굵게**` · `` `코드` `` 를 글꼴로 나타낸다.
+fn inline_job(ui: &Ui, text: &str) -> egui::text::LayoutJob {
+    use egui::{FontFamily, FontId, TextFormat};
+    let size = 12.5;
+    let color = ui.visuals().text_color();
+    let mut job = egui::text::LayoutJob::default();
+    let (mut bold, mut code) = (false, false);
+    let mut rest = text;
+    while !rest.is_empty() {
+        let next = [rest.find("**"), rest.find('`')]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(rest.len());
+        if next > 0 {
+            let family = if code {
+                FontFamily::Monospace
+            } else if bold {
+                FontFamily::Name(crate::platform::BOLD.into())
+            } else {
+                FontFamily::Proportional
+            };
+            let format = TextFormat {
+                font_id: FontId::new(size, family),
+                color: if code {
+                    Color32::from_rgb(0xD6, 0xBA, 0x7D)
+                } else if bold {
+                    ui.visuals().strong_text_color()
+                } else {
+                    color
+                },
+                ..Default::default()
+            };
+            job.append(&rest[..next], 0.0, format);
+        }
+        rest = &rest[next..];
+        if let Some(r) = rest.strip_prefix("**") {
+            if !code {
+                bold = !bold;
+            }
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix('`') {
+            code = !code;
+            rest = r;
+        }
+    }
+    job
 }
 
 /// 내려받기 아이콘 (내장 글꼴에 화살표 글자가 없어 선으로 그린다).

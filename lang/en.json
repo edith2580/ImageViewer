@@ -431,6 +431,9 @@
     "settings.language": "Language",
     "language.system": "System language: {name}",
     "language.tooltip": "Code: {code}\nAuthor: {author}\nFor app version: {version}",
-    "language.unknown": "unknown"
+    "language.unknown": "unknown",
+    "update.release_notes": "What's new in v{version}",
+    "update.release_page": "Release Page",
+    "update.no_release_notes": "The release page has no notes."
   }
 }

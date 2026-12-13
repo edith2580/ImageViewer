@@ -1001,12 +1001,42 @@ fn shortcut_rows(ui: &mut Ui, items: &[(&str, &str)], key_width: f32) {
     }
 }
 
+/// 정보 창 폭.
+const ABOUT_WIDTH: f32 = 500.0;
+/// 정보 창 항목 이름 칸 폭.
+const ABOUT_KEY_WIDTH: f32 = 110.0;
+
+/// 정보 창의 "이름  값" 한 줄. 값은 남은 폭에서 줄바꿈한다 (경로처럼 띄어쓰기가 없는 값은 아무 데서나).
+fn info_row(ui: &mut Ui, key: &str, value: &str, break_anywhere: bool) {
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(
+            vec2(ABOUT_KEY_WIDTH, 0.0),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ui.set_width(ABOUT_KEY_WIDTH);
+                ui.add(egui::Label::new(RichText::new(key).weak()).wrap());
+            },
+        );
+        let mut job = egui::text::LayoutJob::simple(
+            value.to_owned(),
+            egui::TextStyle::Body.resolve(ui.style()),
+            ui.visuals().text_color(),
+            ui.available_width(),
+        );
+        job.wrap.break_anywhere = break_anywhere;
+        // 미리 배치한 글자를 넘긴다 (Label 이 가로 줄 안에서 줄바꿈 설정을 덮어쓰지 않게).
+        let galley = ui.ctx().fonts_mut(|f| f.layout_job(job));
+        ui.add(egui::Label::new(galley).selectable(true));
+    });
+}
+
 fn about(ctx: &Context, v: &Viewer, updater: &Updater) -> Outcome {
     let mut outcome = Outcome::Open;
     let response = Modal::new(Id::unique("about_dialog"))
         .frame(modal_frame(ctx))
         .show(ctx, |ui| {
-            ui.set_width(480.0);
+            // 폭을 고정한다 (긴 설정 파일 경로 · 영문 문구가 창을 넓히지 않고 줄바꿈되게).
+            ui.set_width(ABOUT_WIDTH);
             ui.vertical_centered(|ui| {
                 ui.heading("ImageViewer");
                 ui.label(tf!("about.version", version = env!("CARGO_PKG_VERSION")));
@@ -1020,20 +1050,16 @@ fn about(ctx: &Context, v: &Viewer, updater: &Updater) -> Outcome {
             ui.add_space(6.0);
             ui.separator();
             ui.add_space(4.0);
-            egui::Grid::new("about_grid").num_columns(2).show(ui, |ui| {
-                ui.label(t!("about.license"));
-                ui.label("GPL-3.0");
-                ui.end_row();
-                ui.label(t!("about.font"));
-                ui.label(t!("about.font_name"));
-                ui.end_row();
-                ui.label(t!("about.display_color"));
-                ui.label(v.color.status_text());
-                ui.end_row();
-                ui.label(t!("about.settings_file"));
-                ui.label(v.store.path().display().to_string());
-                ui.end_row();
-            });
+            ui.spacing_mut().item_spacing.y = 6.0;
+            info_row(ui, t!("about.license"), "GPL-3.0", false);
+            info_row(ui, t!("about.font"), t!("about.font_name"), false);
+            info_row(ui, t!("about.display_color"), &v.color.status_text(), false);
+            info_row(
+                ui,
+                t!("about.settings_file"),
+                &v.store.path().display().to_string(),
+                true,
+            );
             ui.add_space(6.0);
             ui.hyperlink_to(
                 t!("about.source_code"),
