@@ -29,6 +29,8 @@ where
         match raw.trim().to_lowercase().as_str() {
             "--register-shell" | "/register-shell" => options.register_shell = true,
             "--unregister-shell" | "/unregister-shell" => options.unregister_shell = true,
+            // macOS LaunchServices 가 구버전/특정 실행 경로에서 넘기는 프로세스 일련번호 인수는 무시한다.
+            s if s.starts_with("-psn_") => {}
             _ => {
                 if path.is_none() {
                     path = Some(raw.to_owned());
@@ -123,5 +125,12 @@ mod tests {
     fn invalid_characters_are_rejected() {
         assert_eq!(normalize_path("   "), None);
         assert_eq!(normalize_path("a\0b"), None);
+    }
+
+    #[test]
+    fn macos_psn_argument_is_ignored() {
+        let options = parse(["-psn_0_123456"]);
+        assert_eq!(options.path, None);
+        assert_eq!(options.error, None);
     }
 }

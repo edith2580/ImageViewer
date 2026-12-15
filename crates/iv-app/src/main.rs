@@ -11,6 +11,7 @@ mod dialogs;
 mod icons;
 mod info;
 mod keyboard;
+mod macos_open;
 mod menu;
 mod message_box;
 mod platform;
@@ -133,6 +134,7 @@ fn main() -> eframe::Result {
         centered: window.left.is_none(),
         ..Default::default()
     };
+    macos_open::install();
     let result = eframe::run_native(
         "ImageViewer",
         options,

@@ -109,6 +109,7 @@ impl App {
         start_error: Option<String>,
     ) -> Self {
         let ctx = cc.egui_ctx.clone();
+        crate::macos_open::set_context(ctx.clone());
         let store_update = store.current().update.clone();
         // 언어 파일 문구와 언어 이름(목록에 보이는)을 그릴 글꼴을 준비한다.
         let font_text: String = languages
@@ -1923,6 +1924,14 @@ impl eframe::App for App {
             if let Some(path) = self.start_path.take() {
                 self.v.open_path(path);
             }
+        }
+
+        // macOS Finder '다음으로 열기' · 더블클릭으로 전달된 파일 · 폴더
+        if let Some(path) = crate::macos_open::take_pending_path() {
+            self.dialog = None;
+            self.messages.clear();
+            self.v.open_path(path);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
 
         // 끌어다 놓은 파일 · 폴더
