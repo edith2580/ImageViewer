@@ -9,8 +9,9 @@ rust-version.workspace = true
 
 [dependencies]
 iv-core = { path = "../iv-core" }
-# Little CMS (C, cc 로 함께 빌드된다). ImageMagick 의 색 변환과 같은 엔진이다.
-lcms2 = "6"
+# Little CMS (C, cc 로 정적 링크). 기본 dynamic 피처는 macOS Homebrew dylib 에 동적 링크돼
+# 서명된 배포 앱에서 DYLD Team ID 오류로 실행이 실패하므로 static 을 명시한다.
+lcms2 = { version = "6", features = ["static"] }
 sha2 = "0.11"
 rayon = "1"
 

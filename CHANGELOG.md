@@ -1,5 +1,14 @@
 # 변경 내역 (Changelog)
 
+## v2.2.2
+
+### 버그 수정
+- **macOS 릴리스 앱 실행 오류(`liblcms2.2.dylib` 누락 / Team ID 불일치) 수정**
+  - `lcms2`를 정적 링크(`static` 피처)하도록 변경해 Homebrew 동적 라이브러리(`/opt/homebrew/.../liblcms2.2.dylib`) 의존성을 제거
+  - macOS 패키징 단계에서 비시스템 동적 라이브러리 링크 여부를 검사해 동일 문제 재발을 방지
+
+---
+
 ## v2.2.1
 
 ### 새 기능 및 개선

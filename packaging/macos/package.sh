@@ -22,6 +22,15 @@ APP_DIR="$WORK/bundle/ImageViewer.app"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BINARY" "$APP_DIR/Contents/MacOS/ImageViewer"
 chmod +x "$APP_DIR/Contents/MacOS/ImageViewer"
+
+# 시스템 라이브러리(/System/Library/, /usr/lib/) 외의 동적 라이브러리(/opt/homebrew 등)가
+# 링크되면 Hardened Runtime 서명 앱에서 Team ID 불일치 또는 파일 없음으로 실행이 실패한다.
+NON_SYSTEM_DYLIBS=$(otool -L "$APP_DIR/Contents/MacOS/ImageViewer" | tail -n +2 | awk '{print $1}' | grep -vE '^(/System/Library/|/usr/lib/|@rpath/|@executable_path/|@loader_path/)' || true)
+if [ -n "$NON_SYSTEM_DYLIBS" ]; then
+  echo "::error::macOS 바이너리에 비시스템 동적 라이브러리가 링크되어 있습니다:" >&2
+  echo "$NON_SYSTEM_DYLIBS" >&2
+  exit 1
+fi
 cp "$HERE/ImageViewer.icns" "$APP_DIR/Contents/Resources/ImageViewer.icns"
 cp -R "$HERE/../../lang" "$APP_DIR/Contents/Resources/lang"
 # 번들 버전은 숫자만 쓸 수 있다 (1.2.0-beta.1 → 1.2.0).
