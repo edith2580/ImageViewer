@@ -96,7 +96,60 @@ jobs:
             artifacts/installer/ImageViewer-${{ needs.prepare.outputs.version }}-setup.exe
           if-no-files-found: error
 
-  build-unix:
+  # macOS 호스티드 러너 대기열을 줄이기 위해 arm64 · x64 두 타깃을 단일 러너에서 연속 빌드한다.
+  build-macos:
+    name: Build macOS (arm64 / x64)
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-all
+
+      - name: Sync version
+        shell: bash
+        run: |
+          sed -i '' -E '1,/^version = "[^"]+"/s/^version = "[^"]+"/version = "${{ needs.prepare.outputs.version }}"/' Cargo.toml
+          cargo update --workspace
+
+      - name: Run unit tests
+        run: cargo test --workspace
+
+      - name: Build (aarch64-apple-darwin & x86_64-apple-darwin)
+        run: |
+          cargo build --release -p iv-app --target aarch64-apple-darwin
+          cargo build --release -p iv-app --target x86_64-apple-darwin
+
+      - name: Package (osx-arm64 & osx-x64)
+        shell: bash
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: GMXNVH8YU9
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          bash packaging/macos/package.sh "${{ needs.prepare.outputs.version }}" osx-arm64 target/aarch64-apple-darwin/release/imageviewer artifacts/dist
+          bash packaging/macos/package.sh "${{ needs.prepare.outputs.version }}" osx-x64 target/x86_64-apple-darwin/release/imageviewer artifacts/dist
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ImageViewer-${{ needs.prepare.outputs.version }}-macos
+          path: artifacts/dist/ImageViewer-${{ needs.prepare.outputs.version }}-osx-*.*
+          if-no-files-found: error
+
+  build-linux:
     name: Build ${{ matrix.rid }}
     needs: prepare
     runs-on: ${{ matrix.os }}
@@ -104,14 +157,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - rid: osx-arm64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            run_tests: true
-          - rid: osx-x64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            run_tests: false
           # 오래된 배포판에서도 실행되도록 glibc 가 낮은 22.04 에서 만든다.
           - rid: linux-x64
             os: ubuntu-22.04
@@ -136,7 +181,6 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Install Linux build dependencies
-        if: startsWith(matrix.rid, 'linux-')
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev \
@@ -145,8 +189,7 @@ jobs:
       - name: Sync version
         shell: bash
         run: |
-          if [[ "$RUNNER_OS" == "macOS" ]]; then SED_I=(-i ''); else SED_I=(-i); fi
-          sed "${SED_I[@]}" -E '1,/^version = "[^"]+"/s/^version = "[^"]+"/version = "${{ needs.prepare.outputs.version }}"/' Cargo.toml
+          sed -i -E '1,/^version = "[^"]+"/s/^version = "[^"]+"/version = "${{ needs.prepare.outputs.version }}"/' Cargo.toml
           cargo update --workspace
 
       - name: Run unit tests
@@ -158,20 +201,10 @@ jobs:
 
       - name: Package
         shell: bash
-        env:
-          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
-          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: GMXNVH8YU9
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           set -euo pipefail
           BIN="target/${{ matrix.target }}/release/imageviewer"
-          if [[ "${{ matrix.rid }}" == osx-* ]]; then
-            bash packaging/macos/package.sh "${{ needs.prepare.outputs.version }}" "${{ matrix.rid }}" "$BIN" artifacts/dist
-          else
-            bash packaging/linux/package.sh "${{ needs.prepare.outputs.version }}" "${{ matrix.rid }}" "$BIN" artifacts/dist
-          fi
+          bash packaging/linux/package.sh "${{ needs.prepare.outputs.version }}" "${{ matrix.rid }}" "$BIN" artifacts/dist
 
       - name: Upload ${{ matrix.rid }} artifact
         uses: actions/upload-artifact@v7
@@ -182,7 +215,7 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: [prepare, build-windows, build-unix]
+    needs: [prepare, build-windows, build-macos, build-linux]
     runs-on: ubuntu-latest
     # 자동 업데이트 서명 키(UPDATE_SIGNING_KEY)는 이 환경의 비밀값으로만 둔다.
     # 환경에 "Required reviewers" 를 걸어 두면 릴리스마다 승인한 뒤에만 서명 · 배포된다.
