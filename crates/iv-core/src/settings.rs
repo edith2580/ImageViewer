@@ -78,6 +78,9 @@ impl ViewerSettings {
         self.slideshow.transition_ms =
             SlideShowSettings::clamp_transition_ms(self.slideshow.transition_ms);
         self.thumbnail.size = self.thumbnail.size.clamp(48, 256);
+        if self.thumbnail.pin_scroll_bar {
+            self.thumbnail.show_scroll_bar = true;
+        }
         self.filter.smooth_sigma = clamp_f64(self.filter.smooth_sigma, 0.1, 3.0);
         self.filter.sharpen_sigma = clamp_f64(self.filter.sharpen_sigma, 0.1, 5.0);
         self.filter.sharpen_amount = clamp_f64(self.filter.sharpen_amount, 0.1, 5.0);
@@ -195,7 +198,7 @@ pub struct SlideShowSettings {
 }
 
 impl SlideShowSettings {
-    pub const MIN_INTERVAL_SECONDS: i32 = 5;
+    pub const MIN_INTERVAL_SECONDS: i32 = 1;
     pub const MAX_INTERVAL_SECONDS: i32 = 90;
     pub const DEFAULT_INTERVAL_SECONDS: i32 = 5;
 
@@ -231,6 +234,8 @@ pub struct ThumbnailSettings {
     pub size: i32,
     /// 하단 썸네일 목록 아래에 가로 스크롤바를 표시한다.
     pub show_scroll_bar: bool,
+    /// 가로 스크롤바를 자동으로 숨기지 않고 항상 고정 표시한다.
+    pub pin_scroll_bar: bool,
 }
 
 impl Default for ThumbnailSettings {
@@ -239,6 +244,7 @@ impl Default for ThumbnailSettings {
             visible: true,
             size: 96,
             show_scroll_bar: false,
+            pin_scroll_bar: false,
         }
     }
 }
@@ -626,14 +632,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut s = store(&dir);
         s.load();
+        assert!(!s.current().thumbnail.pin_scroll_bar);
         s.current_mut().thumbnail.show_scroll_bar = true;
+        s.current_mut().thumbnail.pin_scroll_bar = true;
         s.save().unwrap();
-        assert!(
-            fs::read_to_string(s.path())
-                .unwrap()
-                .contains("\"showScrollBar\": true")
+        let text = fs::read_to_string(s.path()).unwrap();
+        assert!(text.contains("\"showScrollBar\": true"));
+        assert!(text.contains("\"pinScrollBar\": true"));
+        let reloaded = store(&dir).load().clone();
+        assert!(reloaded.thumbnail.show_scroll_bar);
+        assert!(reloaded.thumbnail.pin_scroll_bar);
+
+        // pinScrollBar 만 켜져 있어도 normalize 시 showScrollBar 가 함께 켜진다.
+        write(
+            &dir,
+            r#"{ "thumbnail": { "showScrollBar": false, "pinScrollBar": true } }"#,
         );
-        assert!(store(&dir).load().thumbnail.show_scroll_bar);
+        let normalized = store(&dir).load().clone();
+        assert!(normalized.thumbnail.pin_scroll_bar);
+        assert!(normalized.thumbnail.show_scroll_bar);
     }
 
     #[test]

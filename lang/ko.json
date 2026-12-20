@@ -3,7 +3,7 @@
     "code": "ko",
     "name": "Korean (한국어)",
     "author": "edith2580",
-    "appVersion": "2.2.0"
+    "appVersion": "2.2.3"
   },
   "strings": {
     "common.ok": "확인",
@@ -115,6 +115,7 @@
     "settings.section.thumbnails": "썸네일",
     "settings.thumbnails_visible": "하단 썸네일 목록 표시",
     "settings.thumbnails_scrollbar": "하단 썸네일 목록 아래에 가로 스크롤바 표시",
+    "settings.thumbnails_scrollbar_pin": "하단 썸네일 가로 스크롤바 표시 고정 (자동 숨김 안 함)",
     "settings.section.filter": "필터 강도",
     "settings.smooth_strength": "부드럽게 강도",
     "settings.sharpen_sigma": "선명하게 (sigma)",

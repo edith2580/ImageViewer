@@ -3,7 +3,7 @@
     "code": "en",
     "name": "English",
     "author": "edith2580",
-    "appVersion": "2.2.0"
+    "appVersion": "2.2.3"
   },
   "strings": {
     "common.ok": "OK",
@@ -115,6 +115,7 @@
     "settings.section.thumbnails": "Thumbnails",
     "settings.thumbnails_visible": "Show the thumbnail strip at the bottom",
     "settings.thumbnails_scrollbar": "Show a horizontal scroll bar under the thumbnail strip",
+    "settings.thumbnails_scrollbar_pin": "Keep the thumbnail horizontal scroll bar always visible (do not auto-hide)",
     "settings.section.filter": "Filter Strength",
     "settings.smooth_strength": "Smoothing strength",
     "settings.sharpen_sigma": "Sharpen (sigma)",

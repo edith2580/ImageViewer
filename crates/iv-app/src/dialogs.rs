@@ -303,15 +303,23 @@ fn settings(ctx: &Context, dialog: &mut SettingsDialog, v: &Viewer) -> Outcome {
                                 });
                             ui.end_row();
                             ui.label(t!("settings.transition_time"));
-                            ui.add(
-                                egui::Slider::new(
-                                    &mut draft.slideshow.transition_ms,
-                                    SlideShowSettings::MIN_TRANSITION_MS
-                                        ..=SlideShowSettings::MAX_TRANSITION_MS,
+                            let mut seconds = draft.slideshow.transition_ms as f32 / 1000.0;
+                            let min_s = SlideShowSettings::MIN_TRANSITION_MS as f32 / 1000.0;
+                            let max_s = SlideShowSettings::MAX_TRANSITION_MS as f32 / 1000.0;
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut seconds, min_s..=max_s)
+                                        .step_by(0.1)
+                                        .fixed_decimals(1)
+                                        .suffix(t!("unit.seconds_suffix")),
                                 )
-                                .step_by(100.0)
-                                .suffix(" ms"),
-                            );
+                                .changed()
+                            {
+                                draft.slideshow.transition_ms =
+                                    SlideShowSettings::clamp_transition_ms(
+                                        (seconds * 1000.0).round() as i32,
+                                    );
+                            }
                             ui.end_row();
                         });
 
@@ -320,10 +328,29 @@ fn settings(ctx: &Context, dialog: &mut SettingsDialog, v: &Viewer) -> Outcome {
                         &mut draft.thumbnail.visible,
                         t!("settings.thumbnails_visible"),
                     );
-                    ui.checkbox(
-                        &mut draft.thumbnail.show_scroll_bar,
-                        t!("settings.thumbnails_scrollbar"),
-                    );
+                    if ui
+                        .checkbox(
+                            &mut draft.thumbnail.show_scroll_bar,
+                            t!("settings.thumbnails_scrollbar"),
+                        )
+                        .changed()
+                        && !draft.thumbnail.show_scroll_bar
+                    {
+                        draft.thumbnail.pin_scroll_bar = false;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add_space(18.0);
+                        if ui
+                            .checkbox(
+                                &mut draft.thumbnail.pin_scroll_bar,
+                                t!("settings.thumbnails_scrollbar_pin"),
+                            )
+                            .changed()
+                            && draft.thumbnail.pin_scroll_bar
+                        {
+                            draft.thumbnail.show_scroll_bar = true;
+                        }
+                    });
                     ui.horizontal(|ui| {
                         ui.label(t!("common.size"));
                         ui.add(
@@ -394,6 +421,9 @@ fn settings(ctx: &Context, dialog: &mut SettingsDialog, v: &Viewer) -> Outcome {
                         settings.display.mouse_wheel = draft.display.mouse_wheel;
                         settings.navigation = draft.navigation.clone();
                         settings.slideshow.repeat = draft.slideshow.repeat;
+                        settings.slideshow.transition = draft.slideshow.transition;
+                        settings.slideshow.transition_ms =
+                            SlideShowSettings::clamp_transition_ms(draft.slideshow.transition_ms);
                         settings.thumbnail = draft.thumbnail.clone();
                         settings.filter = draft.filter.clone();
                         settings.limits = draft.limits.clone();

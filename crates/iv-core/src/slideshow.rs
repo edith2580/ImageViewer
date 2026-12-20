@@ -253,10 +253,12 @@ mod tests {
     }
 
     #[test]
-    fn interval_is_clamped_to_5_to_90_seconds() {
+    fn interval_is_clamped_to_1_to_90_seconds() {
         let mut s = SlideShowOrder::default();
+        s.set_interval_seconds(0);
+        assert_eq!(s.interval_seconds(), 1);
         s.set_interval_seconds(1);
-        assert_eq!(s.interval_seconds(), 5);
+        assert_eq!(s.interval_seconds(), 1);
         s.set_interval_seconds(500);
         assert_eq!(s.interval_seconds(), 90);
         s.set_interval_seconds(30);

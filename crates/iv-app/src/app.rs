@@ -1150,7 +1150,14 @@ impl App {
             .horizontal(|ui| {
                 menu::indent(ui);
                 ui.label(label);
-                ui.add(egui::Slider::new(&mut seconds, 5..=90).suffix(t!("unit.seconds_suffix")))
+                ui.add(
+                    egui::Slider::new(
+                        &mut seconds,
+                        iv_core::settings::SlideShowSettings::MIN_INTERVAL_SECONDS
+                            ..=iv_core::settings::SlideShowSettings::MAX_INTERVAL_SECONDS,
+                    )
+                    .suffix(t!("unit.seconds_suffix")),
+                )
             })
             .inner;
         if focus {
@@ -1489,11 +1496,14 @@ impl App {
         let current = self.v.current_index();
         let spread = self.v.current_spread();
 
+        let show_scroll_bar = self.v.settings().thumbnail.show_scroll_bar;
+        let pin_scroll_bar = show_scroll_bar && self.v.settings().thumbnail.pin_scroll_bar;
+
         let mut scroll = egui::ScrollArea::horizontal()
             .id_salt("thumbs")
             .max_width(strip_width)
             .min_scrolled_width(strip_width)
-            .scroll_bar_visibility(if self.v.settings().thumbnail.show_scroll_bar {
+            .scroll_bar_visibility(if show_scroll_bar {
                 egui::scroll_area::ScrollBarVisibility::AlwaysVisible
             } else {
                 egui::scroll_area::ScrollBarVisibility::AlwaysHidden
@@ -1520,60 +1530,80 @@ impl App {
                 .sum::<f32>()
         });
         let mut clicked = None;
-        let output = scroll.show_viewport(ui, |ui, view| {
-            if wheel_points != 0.0 && ui.rect_contains_pointer(ui.clip_rect()) {
-                ui.scroll_with_delta(vec2(wheel_points, 0.0));
-            }
-            ui.set_height(cell.y);
-            // 내용의 왼쪽 끝에서 시작한다 (가운데 정렬 레이아웃이면 넓은 내용이 왼쪽 밖으로 밀린다).
-            let rect = Rect::from_min_size(ui.max_rect().min, vec2(total, cell.y));
-            ui.allocate_rect(rect, Sense::hover());
-            let first = (view.min.x / cell.x).floor().max(0.0) as usize;
-            let last = ((view.max.x / cell.x).ceil() as usize).min(count);
-            for index in first..last {
-                let cell_rect =
-                    Rect::from_min_size(pos2(rect.min.x + index as f32 * cell.x, rect.min.y), cell);
-                let response = ui.interact(cell_rect, Id::unique(("thumb", index)), Sense::click());
-                if response.clicked() {
-                    clicked = Some(index);
+        let output = ui
+            .scope(|ui| {
+                if pin_scroll_bar {
+                    // 자동 숨김 없는 고정(solid) 스크롤바: 썸네일 아래 전용 영역에 항상 100% 불투명으로 표시하고,
+                    // thumb 색상은 기본 floating 스크롤바와 같은 밝은 전경색(fg_stroke)을 쓴다.
+                    let mut scroll_style = egui::style::ScrollStyle::solid();
+                    scroll_style.bar_width = 8.0;
+                    scroll_style.bar_inner_margin = 4.0;
+                    scroll_style.bar_outer_margin = 0.0;
+                    scroll_style.foreground_color = true;
+                    ui.style_mut().spacing.scroll = scroll_style;
                 }
-                let selected = spread.map_or(current == Some(index), |s| s.contains(index));
-                let inner = cell_rect.shrink(3.0);
-                let painter = ui.painter();
-                painter.rect_filled(inner, 3.0, Color32::from_gray(40));
-                self.v.request_thumbnail(index, pixel_size);
-                if let Some(Thumb::Ready(handle, size)) = self.v.thumbs.get(&index) {
-                    let fit = fit_size(vec2(size[0] as f32, size[1] as f32) / ppp, inner.size());
-                    painter.image(
-                        handle.id(),
-                        Rect::from_center_size(inner.center(), fit),
-                        unit_uv(),
-                        Color32::WHITE,
-                    );
-                }
-                if selected {
-                    painter.rect_stroke(
-                        inner,
-                        3.0,
-                        Stroke::new(2.0, ACCENT),
-                        egui::StrokeKind::Outside,
-                    );
-                } else if response.hovered() {
-                    painter.rect_stroke(
-                        inner,
-                        3.0,
-                        Stroke::new(1.0, Color32::from_gray(160)),
-                        egui::StrokeKind::Outside,
-                    );
-                }
-                if response.hovered()
-                    && let Some(info) = self.v.images.get(index)
-                {
-                    response.on_hover_text(&info.name);
-                }
-            }
-            first..last
-        });
+                scroll.show_viewport(ui, |ui, view| {
+                    if wheel_points != 0.0 && ui.rect_contains_pointer(ui.clip_rect()) {
+                        ui.scroll_with_delta(vec2(wheel_points, 0.0));
+                    }
+                    ui.set_height(cell.y);
+                    // 내용의 왼쪽 끝에서 시작한다 (가운데 정렬 레이아웃이면 넓은 내용이 왼쪽 밖으로 밀린다).
+                    let rect = Rect::from_min_size(ui.max_rect().min, vec2(total, cell.y));
+                    ui.allocate_rect(rect, Sense::hover());
+                    let first = (view.min.x / cell.x).floor().max(0.0) as usize;
+                    let last = ((view.max.x / cell.x).ceil() as usize).min(count);
+                    for index in first..last {
+                        let cell_rect = Rect::from_min_size(
+                            pos2(rect.min.x + index as f32 * cell.x, rect.min.y),
+                            cell,
+                        );
+                        let response =
+                            ui.interact(cell_rect, Id::unique(("thumb", index)), Sense::click());
+                        if response.clicked() {
+                            clicked = Some(index);
+                        }
+                        let selected = spread.map_or(current == Some(index), |s| s.contains(index));
+                        let inner = cell_rect.shrink(3.0);
+                        let painter = ui.painter();
+                        painter.rect_filled(inner, 3.0, Color32::from_gray(40));
+                        self.v.request_thumbnail(index, pixel_size);
+                        if let Some(Thumb::Ready(handle, size)) = self.v.thumbs.get(&index) {
+                            let fit = fit_size(
+                                vec2(size[0] as f32, size[1] as f32) / ppp,
+                                inner.size(),
+                            );
+                            painter.image(
+                                handle.id(),
+                                Rect::from_center_size(inner.center(), fit),
+                                unit_uv(),
+                                Color32::WHITE,
+                            );
+                        }
+                        if selected {
+                            painter.rect_stroke(
+                                inner,
+                                3.0,
+                                Stroke::new(2.0, ACCENT),
+                                egui::StrokeKind::Outside,
+                            );
+                        } else if response.hovered() {
+                            painter.rect_stroke(
+                                inner,
+                                3.0,
+                                Stroke::new(1.0, Color32::from_gray(160)),
+                                egui::StrokeKind::Outside,
+                            );
+                        }
+                        if response.hovered()
+                            && let Some(info) = self.v.images.get(index)
+                        {
+                            response.on_hover_text(&info.name);
+                        }
+                    }
+                    first..last
+                })
+            })
+            .inner;
         let visible = output.inner;
         self.v.trim_thumbnails(visible);
 
