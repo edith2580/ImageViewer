@@ -1,6 +1,7 @@
 //! 애니메이션(GIF / WebP) 원본 데이터와 프레임 정보 (C# `AnimationSource`).
 //! 프레임은 미리 모두 풀어 두지 않고, 재생하는 쪽이 [`AnimationSource::frames`] 로 차례로 디코딩한다.
 //! (큰 애니메이션을 한 번에 풀면 수 GB 의 메모리와 수 초의 대기가 필요하다)
+//! 재생할 때는 [`AnimationSource::map_frames`] 로 WebP 프레임을 여러 개씩 병렬로 디코딩한다.
 
 use iv_core::t;
 use std::io::Cursor;
@@ -12,6 +13,7 @@ use image::{AnimationDecoder, RgbaImage};
 use iv_color::OutputColorProfile;
 
 use crate::detect::Kind;
+use crate::webp_frames::{ParallelFrames, riff_chunks, u24};
 use crate::{DecodeError, MAX_FRAMES, Result, describe_image_error, msg_corrupt};
 
 /// GIF 프레임 지연이 이 값 이하이면 100ms 로 표시한다 (브라우저 동작과 같다).
@@ -93,26 +95,15 @@ fn probe_gif(data: &[u8]) -> Option<Probe> {
     })
 }
 
-fn u24(b: &[u8]) -> u32 {
-    b[0] as u32 | (b[1] as u32) << 8 | (b[2] as u32) << 16
-}
-
 /// WebP RIFF 청크에서 캔버스 크기 · 프레임 지연 · ICC 를 읽는다 (프레임은 풀지 않는다).
 fn probe_webp(data: &[u8]) -> Option<Probe> {
     if data.len() < 12 || &data[..4] != b"RIFF" || &data[8..12] != b"WEBP" {
         return None;
     }
-    let mut pos = 12;
     let (mut width, mut height) = (0, 0);
     let mut delays = Vec::new();
     let mut icc = None;
-    while pos + 8 <= data.len() {
-        let id = &data[pos..pos + 4];
-        let size = u32::from_le_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]])
-            as usize;
-        let body_start = pos + 8;
-        let body_end = body_start.checked_add(size)?.min(data.len());
-        let body = &data[body_start..body_end];
+    for (id, body) in riff_chunks(data) {
         match id {
             b"VP8X" if body.len() >= 10 => {
                 width = u24(&body[4..7]) + 1;
@@ -124,7 +115,6 @@ fn probe_webp(data: &[u8]) -> Option<Probe> {
             }
             _ => {}
         }
-        pos = body_start + size + (size & 1);
     }
     Some(Probe {
         width,
@@ -230,6 +220,28 @@ impl AnimationSource {
             iv_color::convert_rgba8(&mut buffer, icc.as_deref(), &output);
             Ok(buffer)
         })))
+    }
+
+    /// 프레임을 차례로 디코딩해 `finish` 를 적용한 결과를 돌려준다. 프레임 내용은 [`Self::frames`] 와 같다.
+    /// WebP 는 몇 프레임씩 미리 병렬로 디코딩하고 `finish` 도 작업 스레드에서 부른다.
+    /// GIF 는 앞에서부터만 풀 수 있어 하나씩 처리한다.
+    pub fn map_frames<'a, T: Send + 'a>(
+        &'a self,
+        finish: impl Fn(RgbaImage) -> T + Sync + 'a,
+    ) -> Result<Box<dyn Iterator<Item = Result<T>> + 'a>> {
+        if self.kind != Kind::WebP {
+            return Ok(Box::new(
+                self.frames()?.map(move |frame| frame.map(&finish)),
+            ));
+        }
+        Ok(Box::new(ParallelFrames::new(
+            &self.data,
+            (self.width, self.height),
+            move |mut image: RgbaImage| {
+                iv_color::convert_rgba8(&mut image, self.icc.as_deref(), &self.output);
+                finish(image)
+            },
+        )))
     }
 
     /// 첫 프레임을 정지 이미지로 디코딩한다 (재생을 끈 경우 · 썸네일 · 필터 적용용).

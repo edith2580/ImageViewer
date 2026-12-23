@@ -1,4 +1,5 @@
-//! 애니메이션 재생 (C# `AnimationPlayback`): 작업 스레드가 프레임을 차례로 디코딩해 보관하고,
+//! 애니메이션 재생 (C# `AnimationPlayback`): 작업 스레드가 프레임을 차례로 디코딩해 보관하고
+//! (WebP 는 여러 프레임을 병렬로 디코딩 · 축소한다),
 //! UI 는 타이머에 맞춰 꺼내 쓴다. 모든 프레임이 메모리 한도 안이면 한 번만 디코딩해 반복 재생하고,
 //! 넘으면 재생 위치 앞쪽의 몇 프레임만 유지하며 계속 디코딩한다(스트리밍).
 
@@ -198,7 +199,9 @@ fn decode_loop(
     let (lock, cv) = shared;
     let n = source.frame_count().max(1);
     loop {
-        let frames = source.frames().map_err(|e| e.message().to_owned())?;
+        let frames = source
+            .map_frames(|frame| Arc::new(to_color_image(prepare(frame, fw, fh, transform))))
+            .map_err(|e| e.message().to_owned())?;
         for (index, frame) in frames.enumerate().take(n) {
             // 스트리밍: 재생 위치 앞쪽 창(window) 안에 들어올 때까지 기다린다.
             {
@@ -216,8 +219,7 @@ fn decode_loop(
                     continue;
                 }
             }
-            let frame = frame.map_err(|e| e.message().to_owned())?;
-            let image = Arc::new(to_color_image(prepare(frame, fw, fh, transform)));
+            let image = frame.map_err(|e| e.message().to_owned())?;
 
             let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
             if state.cancelled {
@@ -277,5 +279,92 @@ mod tests {
         assert_eq!(distance(0, 0, 5), 0);
         assert_eq!(distance(3, 1, 5), 3);
         assert_eq!(distance(4, 0, 5), 1);
+    }
+
+    const FRAMES: usize = 20;
+
+    fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut c = id.to_vec();
+        c.extend((body.len() as u32).to_le_bytes());
+        c.extend(body);
+        if body.len() % 2 == 1 {
+            c.push(0);
+        }
+        c
+    }
+
+    /// 프레임마다 빨강 값이 번호 × 10 인 8×8 WebP 애니메이션.
+    fn webp_source() -> AnimationSource {
+        let mut body = b"WEBP".to_vec();
+        body.extend(chunk(b"VP8X", &[0x12, 0, 0, 0, 7, 0, 0, 7, 0, 0]));
+        body.extend(chunk(b"ANIM", &[0; 6]));
+        for i in 0..FRAMES {
+            let mut still = std::io::Cursor::new(Vec::new());
+            RgbaImage::from_pixel(8, 8, image::Rgba([i as u8 * 10, 0, 0, 255]))
+                .write_to(&mut still, image::ImageFormat::WebP)
+                .unwrap();
+            let mut anmf = vec![0, 0, 0, 0, 0, 0, 7, 0, 0, 7, 0, 0, 40, 0, 0, 0];
+            anmf.extend(&still.into_inner()[12..]);
+            body.extend(chunk(b"ANMF", &anmf));
+        }
+        AnimationSource::try_create(
+            chunk(b"RIFF", &body).into(),
+            iv_decode::Kind::WebP,
+            iv_color::OutputColorProfile::srgb(),
+        )
+        .expect("animation")
+    }
+
+    /// 전부 보관할 때와 스트리밍할 때 모두 두 바퀴를 돌며 번호에 맞는 프레임이 나와야 한다.
+    #[test]
+    fn webp_frames_are_played_in_order() {
+        let source = webp_source();
+        for (fits, window) in [(true, FRAMES), (false, 4)] {
+            let shared = (
+                Mutex::new(State {
+                    frames: vec![None; FRAMES],
+                    position: 0,
+                    cancelled: false,
+                    error: None,
+                }),
+                Condvar::new(),
+            );
+            let (lock, cv) = &shared;
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let identity = ImageTransform::default();
+                    decode_loop(&source, identity, (4, 4), fits, window, &shared, &|| {
+                        cv.notify_all()
+                    })
+                    .unwrap();
+                });
+                for step in 0..FRAMES * 2 {
+                    let index = step % FRAMES;
+                    let state = lock.lock().unwrap();
+                    let (mut state, timeout) = cv
+                        .wait_timeout_while(state, std::time::Duration::from_secs(20), |s| {
+                            s.frames[index].is_none()
+                        })
+                        .unwrap();
+                    if timeout.timed_out() {
+                        state.cancelled = true;
+                        cv.notify_all();
+                        drop(state);
+                        panic!("frame {index} was not decoded (fits: {fits})");
+                    }
+                    let frame = state.frames[index].clone().unwrap();
+                    assert_eq!(frame.resolution(), [4, 4]);
+                    assert_eq!(frame.pixels()[0], Color32::from_rgb(index as u8 * 10, 0, 0));
+                    if !fits {
+                        let kept = state.frames.iter().flatten().count();
+                        assert!(kept <= window + 1, "{kept} frames kept");
+                    }
+                    state.position = index;
+                    cv.notify_all();
+                }
+                lock.lock().unwrap().cancelled = true;
+                cv.notify_all();
+            });
+        }
     }
 }

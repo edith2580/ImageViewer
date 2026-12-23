@@ -889,6 +889,102 @@ fn webp_canvas_limit_and_playback() {
     assert!(error.message().contains("너무 큽니다"), "{error}");
 }
 
+/// 프레임마다 (x, y, 이미지, ANMF 플래그: 1 = 표시 후 지움, 2 = 겹치지 않고 덮어씀) 를 받는 무손실 애니메이션.
+fn webp_animation(
+    (w, h): (u32, u32),
+    has_alpha: bool,
+    frames: &[(u32, u32, RgbaImage, u8)],
+) -> Vec<u8> {
+    let mut body = b"WEBP".to_vec();
+    let mut vp8x = vec![if has_alpha { 0x12 } else { 0x02 }, 0, 0, 0];
+    vp8x.extend(u24(w - 1));
+    vp8x.extend(u24(h - 1));
+    body.extend(riff_chunk(b"VP8X", &vp8x));
+    body.extend(riff_chunk(b"ANIM", &[0, 0, 0, 0, 0, 0]));
+    for (x, y, image, flags) in frames {
+        let mut anmf = Vec::new();
+        for v in [x / 2, y / 2, image.width() - 1, image.height() - 1, 40] {
+            anmf.extend(u24(v));
+        }
+        anmf.push(*flags);
+        anmf.extend(&encode(image, ImageFormat::WebP)[12..]);
+        body.extend(riff_chunk(b"ANMF", &anmf));
+    }
+    riff_chunk(b"RIFF", &body)
+}
+
+/// 전체 · 부분 프레임, 겹치기 · 덮어쓰기, 지우기, 반투명을 섞은 프레임들.
+fn mixed_frames(count: u32) -> Vec<(u32, u32, RgbaImage, u8)> {
+    (0..count)
+        .map(|i| {
+            let (x, y, w, h) = match i % 5 {
+                0 | 3 => (0, 0, 40, 30),
+                1 => (6, 4, 21, 13),
+                2 => (18, 10, 22, 20),
+                _ => (0, 8, 9, 7),
+            };
+            let image = RgbaImage::from_fn(w, h, |px, py| {
+                let alpha = [255, 0, 90, 200][((px / 3 + py / 2 + i) % 4) as usize];
+                image::Rgba([(px * 6) as u8, (py * 8) as u8, (i * 11) as u8, alpha])
+            });
+            (x, y, image, (i / 2 % 4) as u8)
+        })
+        .collect()
+}
+
+fn animation_of(data: Vec<u8>) -> AnimationSource {
+    let output = OutputColorProfile::srgb();
+    AnimationSource::try_create(data.into(), Kind::WebP, output).expect("animation")
+}
+
+#[test]
+fn parallel_webp_frames_match_sequential_decoding() {
+    for has_alpha in [true, false] {
+        let animation = animation_of(webp_animation((40, 30), has_alpha, &mixed_frames(43)));
+        let expected: Vec<_> = animation.frames().unwrap().map(Result::unwrap).collect();
+        let actual: Vec<_> = animation
+            .map_frames(|f| f)
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(expected.len(), 43);
+        assert_eq!(actual.len(), 43);
+        for (i, (a, e)) in actual.iter().zip(&expected).enumerate() {
+            assert!(a == e, "frame {i} differs (alpha: {has_alpha})");
+        }
+    }
+}
+
+#[test]
+fn parallel_webp_frames_stop_at_a_corrupt_frame() {
+    let mut data = webp_animation((40, 30), true, &mixed_frames(20));
+    // 13번째 프레임의 VP8L 서명을 망가뜨린다.
+    let mut seen = 0;
+    let at = (0..data.len() - 4)
+        .find(|&i| {
+            seen += (&data[i..i + 4] == b"VP8L") as usize;
+            seen == 13
+        })
+        .unwrap();
+    data[at + 8] = 0;
+    let frames: Vec<_> = animation_of(data).map_frames(|f| f).unwrap().collect();
+    assert_eq!(frames.len(), 13);
+    assert!(frames[..12].iter().all(Result::is_ok));
+    assert!(frames[12].is_err());
+}
+
+#[test]
+fn map_frames_handles_gif() {
+    let result = decode_bytes(gif_with_canvas(200, 100), "ok.gif").unwrap();
+    let animation = result.animation.expect("animation");
+    let sizes: Vec<_> = animation
+        .map_frames(|f| f.dimensions())
+        .unwrap()
+        .collect::<Result<_>>()
+        .unwrap();
+    assert_eq!(sizes, [(200, 100), (200, 100)]);
+}
+
 #[test]
 fn thumbnail_decode_reads_only_the_first_frame() {
     let mut o = options("ok.gif");

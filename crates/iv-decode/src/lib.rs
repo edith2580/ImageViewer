@@ -18,6 +18,7 @@ mod metadata;
 mod render;
 mod thumbnail;
 mod tiff_pages;
+mod webp_frames;
 mod work;
 
 use iv_core::{t, tf};
